@@ -2,6 +2,20 @@
 
 <!-- APPEND-ONLY LOG: 新条目插入到此行之后 -->
 
+## DEC-092 只读 bash 命令走本地契约，不再因回退模型审查超时被误拒（2026-11-24）
+
+**背景**：2026-11-24 的决策日志里有 24 条 `reasonCode=review-timeout`，形态完全一致：主决策模型（bailian）在 120–450ms 内正常返回，但因 `approval=never` 且结论是软性 `ask`，进入 `guardFallback=session` 的回退审查；回退用会话模型（`dsh-opencode-go/deepseek-v4.1-flash`）重跑一次审查，20 秒上限处超时，最终 deny，文案是「审查总时间预算已耗尽；未授予额外权限」。与此同时，所有 bash 命令（包括 `pwd && echo ok`、`git log … | head`）在 effects.js 里都被归为 `unknown`/`unparsed-high-impact-execution`，因此每一次只读 shell 调用都可能落到这条链路上。DEC-080 已把「shell 只读命令契约」列为未做项；本次补上。
+
+**决定**：新增 `lib/guard/readonly-shell.js`，对 `bash` 工具做**封闭文法**的只读判定；命中时 effects.js 返回 `read_local` / `highImpact:false` / `reasonCode=known-read-only-shell-command`，policy 判 `mandatory=safe`，listener 直接 `delegate` 交宿主，不调用决策模型，也不进入回退审查。
+
+**允许的命令**：`pwd`；`echo`（仅 `-n/-e/-E`）；`ls`、`cat`、`head`/`tail`（`-n N`/`-c N`/`-N`，禁 `-f`）、`wc` 的只读短选项白名单；`grep`/`rg`（禁 `--pre`/`--pre-glob`/`-f`，`--include` 仅 grep）；`git log`/`show`/`rev-parse` 的只读 flag 与受限 revision。组合命令只按顶层 `&& || | ;` 切分，每一段都必须独立命中；管道下游允许无路径的 `head/tail/cat/wc/grep` 读取上一段输出。
+
+**拒绝**：重定向、`$()`/`${}`/`$VAR`、反引号、反斜杠转义、引号外通配/`~`/`#`/`!`/`()`/`{}`/单个 `&`、换行与控制字符；参数里的绝对路径、`..` 越界、盘符/`:`、`-` 开头路径；未知或带值开关、未知参数键、`run_in_background:true`。`sudo`、`curl`/`wget`、`rm`/`git rm`、`git reset/clean` 等仍在契约**之前**按 privileged/destructive/external 分类，`git status`（刷新 index）与 `git diff`（可能跑外部 diff/textconv）故意不放行。
+
+**安全边界**：这不是放宽 fail-closed——只读文法命中才跳过模型；未命中、写、删除、提权、外网、未知一律保持原有路径。`mandatory=requires_approval`/`deny` 仍在 listener 的 safe 快路径之前返回。契约不证明宿主 shell 环境干净（`BASH_ENV`、导出函数、PATH、`RIPGREP_CONFIG_PATH`、git 仓库配置的 textconv/promisor fetch 都是命令字符串之外的风险），这些仍由宿主沙箱与执行期守卫承担；残余风险与可能的误拒（命令参数里出现 `rm`/`sudo` 等裸词时先被旧正则升级）已记录，不在本次擅自收紧。
+
+**验证**：`test/guard-readonly-shell.test.js` 7 项（放行矩阵、拒绝矩阵、destructive/privileged 优先级、参数形状、分段、两条 mountGuard 端到端）；`node --test test/guard-*.test.js` 533/533；全量测试 1499/1499（本次新增 7 项后）；`node scripts/verify-wiring.mjs` 全部通过。独立只读复核用 140+ 条构造命令未发现写/删/提权/外网被误判为 `read_local`，并指出 `-s` 不可达、`-cN` 上限绕过、`workdir` 口径等问题；前两项已修并补测试，`workdir` 改为在注释中明确「宿主工作目录允许绝对路径，读取范围由沙箱约束」。
+
 ## DEC-091 选择性同步上游 2.0 功能与插件 metadata 简化（2026-11-24）
 
 **背景**：上游 `zuosus/dsh-decision-engine` 在 `ff75846..ea2cd1b` 之间新增 31 个提交，内容跨 2.0 线的功能（子代理模型决策点、插件数据目录、免费模型默认、配置页重构）与插件元数据简化。本仓库已分叉（移除匿名统计、guard / 审批改造、独立版本与站点），不能整段合并，只能按提交逐个挑选、逐个适配。本次同步日期 2026-11-24。
