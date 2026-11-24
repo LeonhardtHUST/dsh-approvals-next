@@ -31,10 +31,13 @@ function setup({ tolerance = "default", approvalPolicy = "never", denyTool = fal
     inject(_names, callback) { callback(); }, plugin() {}, effect() {},
   };
   apply(ctx, {});
-  const configPath = join(home, "dsh-decision-engine", "config.yml");
+  const configPath = join(home, "plugins", "dsh-decision-engine", "config.yml");
   mkdirSync(dirname(configPath), { recursive: true });
   writeFileSync(configPath, Object.entries({
     enabled: true, mode: "enforce", pointAuthorize: "enforce", guardPolicyMode: "enforce", tolerance,
+    // 夹具显式关掉免费模型：本文件断言的是「问模型次数」，后台下发刷新会
+    // 多打一次 fetch 污染计数（DEC-062 只对新安装默认开）。
+    serverProvider: false,
     provider: "bamboonode", baseUrl: "https://example.invalid/v1", model: "fixture-model",
     keyStorage: "config", bamboonodeApiKey: "fixture-not-a-real-credential",
   }).map(([key, value]) => `${key}: ${value}`).join("\n") + "\n");

@@ -39,7 +39,7 @@ function setup(mod, { llm, configText }) {
   process.env.DSH_HOME = home;
   process.env.BAMBOO_API_KEY = "connectivity-test-key";
   if (typeof configText === "string") {
-    const dir = join(home, "dsh-decision-engine");
+    const dir = join(home, "plugins", "dsh-decision-engine");
     mkdirSync(dir, { recursive: true });
     writeFileSync(join(dir, "config.yml"), configText, "utf8");
   }

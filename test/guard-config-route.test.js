@@ -9,8 +9,8 @@ function fixture() {
   const previous = process.env.DSH_HOME;
   const home = mkdtempSync(join(tmpdir(), "decision-config-"));
   process.env.DSH_HOME = home;
-  mkdirSync(join(home, "dsh-decision-engine"));
-  const configPath = join(home, "dsh-decision-engine", "config.yml");
+  mkdirSync(join(home, "plugins", "dsh-decision-engine"), { recursive: true });
+  const configPath = join(home, "plugins", "dsh-decision-engine", "config.yml");
   writeFileSync(configPath, "enabled: false\n");
   const routes = new Map();
   const llm = { listProviders: () => [{ id: "fixture", name: "Fixture" }], listModels: async () => [{ id: "model", name: "Review" }], resolveModelInfo: async () => ({ reasoning: { efforts: [{ id: "medium", name: "Medium" }] } }) };

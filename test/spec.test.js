@@ -59,6 +59,7 @@ test("每个注册的决策点都有规格实现", () => {
   const expected = [
     "route",
     "delegate",
+    "spawnModel",
     "compact",
     "turnStop",
     "retrieval",
@@ -79,6 +80,17 @@ test("每个规格的 build 产出 state 与非空 questions", () => {
   const inputs = {
     route: { turn: 1, step: 1, current: { provider: "p", model: "m" }, recent: "" },
     delegate: { turn: 1, step: 1, incoming: "帮我重构这个模块", recent: "" },
+    spawnModel: {
+      task: "调研 dsh 的 subagent 生命周期",
+      description: "research",
+      depth: 1,
+      routes: [
+        { provider: "cheap", model: "flash" },
+        { provider: "strong", model: "pro" },
+      ],
+      current: { provider: "strong", model: "pro" },
+      recent: "",
+    },
     compact: { totalTokens: 150000, triggerTokens: 100000, oversized: 3, nodes: 40, recent: "" },
     turnStop: { turn: 1, last: "已完成", pendingTools: 0, steered: 0 },
     retrieval: { tool: "web_search", query: "dsh hooks", recent: "" },

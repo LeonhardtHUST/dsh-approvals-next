@@ -59,7 +59,7 @@ function setup() {
     effect() {},
   };
   apply(ctx, {});
-  return { home, routes, dataDir: join(home, "dsh-decision-engine") };
+  return { home, routes, dataDir: join(home, "plugins", "dsh-decision-engine") };
 }
 
 /**
@@ -160,7 +160,7 @@ function entry(over = {}) {
 test("缺少 sessionId 时返回 400（不返回全部记录）", async () => {
   const { home, routes } = setup();
   try {
-    seed(join(home, "dsh-decision-engine"), [entry(), entry({ seq: 2, sessionId: "session-b" })]);
+    seed(join(home, "plugins", "dsh-decision-engine"), [entry(), entry({ seq: 2, sessionId: "session-b" })]);
     const { status, data } = await get(routes, "/api/decision-engine/session-decisions");
     assert.equal(status, 400);
     assert.equal(typeof data.error, "string");
@@ -173,7 +173,7 @@ test("缺少 sessionId 时返回 400（不返回全部记录）", async () => {
 test("按会话过滤：只返回本会话的记录", async () => {
   const { home, routes } = setup();
   try {
-    seed(join(home, "dsh-decision-engine"), [
+    seed(join(home, "plugins", "dsh-decision-engine"), [
       entry({ seq: 1, sessionId: "session-a", tool: "read" }),
       entry({ seq: 2, sessionId: "session-b", tool: "grep" }),
       entry({ seq: 3, sessionId: "session-a", tool: "bash" }),
@@ -227,7 +227,7 @@ test("limit 生效且有上限（不会一次拉回全部）", async () => {
   const { home, routes } = setup();
   try {
     seed(
-      join(home, "dsh-decision-engine"),
+      join(home, "plugins", "dsh-decision-engine"),
       Array.from({ length: 40 }, (_, index) => entry({ seq: index + 1, tool: `t${index}` })),
     );
     const { data } = await get(
@@ -245,7 +245,7 @@ test("limit 生效且有上限（不会一次拉回全部）", async () => {
 test("超大的 limit 被压到上限之内", async () => {
   const { home, routes } = setup();
   try {
-    seed(join(home, "dsh-decision-engine"), [entry()]);
+    seed(join(home, "plugins", "dsh-decision-engine"), [entry()]);
     const { status, data } = await get(
       routes,
       "/api/decision-engine/session-decisions?sessionId=session-a&limit=999999",
@@ -260,7 +260,7 @@ test("超大的 limit 被压到上限之内", async () => {
 test("返回体带上界面需要的元信息（文件路径、开关）", async () => {
   const { home, routes } = setup();
   try {
-    seed(join(home, "dsh-decision-engine"), [entry()]);
+    seed(join(home, "plugins", "dsh-decision-engine"), [entry()]);
     const { data } = await get(
       routes,
       "/api/decision-engine/session-decisions?sessionId=session-a",
@@ -339,7 +339,7 @@ test("开关能被保存并回显（配置页的开关链路）", async () => {
     assert.equal(payload.decisionsTabEnabled, false, "保存后应立刻回显新值");
 
     // 落盘检查：值真的写进了 config.yml。
-    const raw = readFileSync(join(home, "dsh-decision-engine", "config.yml"), "utf8");
+    const raw = readFileSync(join(home, "plugins", "dsh-decision-engine", "config.yml"), "utf8");
     assert.ok(raw.includes("decisionsTabEnabled: false"), `配置内容：${raw}`);
   } finally {
     cleanupDir(home);
@@ -353,7 +353,7 @@ test("config.yml 里遗留的退役键不再影响任何行为（旧配置平滑
   // 插件照常启动，开关照常生效，并且它不会从任何出口再冒出来。
   const home = mkdtempSync(join(tmpdir(), "dsh-decroute-legacy-"));
   process.env.DSH_HOME = home;
-  const dataDir = join(home, "dsh-decision-engine");
+  const dataDir = join(home, "plugins", "dsh-decision-engine");
   mkdirSync(dataDir, { recursive: true });
   const legacy = [
     "enabled: true",
@@ -420,7 +420,7 @@ test("已退役的 decisionsCapture 不再是一个可写配置（PUT 只带它�
 
     // 而且什么都没落盘。
     assert.equal(
-      existsSync(join(home, "dsh-decision-engine", "config.yml")),
+      existsSync(join(home, "plugins", "dsh-decision-engine", "config.yml")),
       false,
       "被拒的请求不该写出配置文件",
     );
@@ -442,7 +442,7 @@ test("匿名统计已退役：仅提交旧配置键应拒绝且不落盘", async
       assert.equal(res.status, 400);
       assert.match((await res.json()).error, /no updatable fields/);
     }
-    assert.equal(existsSync(join(home, "dsh-decision-engine", "config.yml")), false);
+    assert.equal(existsSync(join(home, "plugins", "dsh-decision-engine", "config.yml")), false);
   } finally {
     cleanupDir(home);
   }
@@ -507,7 +507,7 @@ test("日志分文件模式能保存并回显（配置页下拉的链路）", as
     assert.equal(payload.decisionsDateSeparator, "_");
     assert.equal(payload.decisionsRetentionDays, 7);
     // 而且真的落盘了（不是只改内存）。
-    const raw = readFileSync(join(home, "dsh-decision-engine", "config.yml"), "utf8");
+    const raw = readFileSync(join(home, "plugins", "dsh-decision-engine", "config.yml"), "utf8");
     assert.ok(raw.includes("decisionsSplitMode: session"), `配置内容：${raw}`);
     assert.ok(raw.includes("decisionsDateSeparator: _"), `配置内容：${raw}`);
     assert.ok(raw.includes("decisionsRetentionDays: 7"), `配置内容：${raw}`);
@@ -517,7 +517,7 @@ test("日志分文件模式能保存并回显（配置页下拉的链路）", as
 });
 
 test("非法的分文件模式 / 分隔符 / 保留天数一律 400，且不落盘", async () => {
-  const configPath = (home) => join(home, "dsh-decision-engine", "config.yml");
+  const configPath = (home) => join(home, "plugins", "dsh-decision-engine", "config.yml");
   for (const patch of [
     { decisionsSplitMode: "Day" },
     { decisionsSplitMode: 1 },
@@ -553,7 +553,7 @@ test("保留天数 0 是合法值（= 不按天删）", async () => {
     assert.equal(res.status, 200);
     const payload = await res.json();
     assert.equal(payload.decisionsRetentionDays, 0);
-    const raw = readFileSync(join(home, "dsh-decision-engine", "config.yml"), "utf8");
+    const raw = readFileSync(join(home, "plugins", "dsh-decision-engine", "config.yml"), "utf8");
     assert.ok(raw.includes("decisionsRetentionDays: 0"), `配置内容：${raw}`);
   } finally {
     cleanupDir(home);
@@ -700,7 +700,7 @@ test("百炼配置能保存并回显 Workspace/地域，端点按 workspace 拼�
         }),
     });
     assert.equal(res.status, 200, `保存应成功：${JSON.stringify(await res.clone().json())}`);
-    const raw = readFileSync(join(home, "dsh-decision-engine", "config.yml"), "utf8");
+    const raw = readFileSync(join(home, "plugins", "dsh-decision-engine", "config.yml"), "utf8");
     assert.ok(raw.includes("provider: bailian"), `配置内容：${raw}`);
     assert.ok(raw.includes("bailianWorkspaceId: ws_demo"), `配置内容：${raw}`);
     assert.ok(raw.includes("bailianRegion: ap-southeast-1"), `配置内容：${raw}`);
@@ -720,7 +720,7 @@ test("百炼配置能保存并回显 Workspace/地域，端点按 workspace 拼�
 });
 
 test("百炼非法地域 / 非法 workspace 一律 400，且不落盘", async () => {
-  const configPath = (home) => join(home, "dsh-decision-engine", "config.yml");
+  const configPath = (home) => join(home, "plugins", "dsh-decision-engine", "config.yml");
   for (const patch of [
     { bailianRegion: "us-east-1" },
     { bailianWorkspaceId: "evil.example.com" },

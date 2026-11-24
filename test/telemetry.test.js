@@ -9,7 +9,7 @@ import { apply, DEFAULTS, Config } from "../lib/index.js";
 for (const level of [undefined, "off", "install", "daily"]) {
   test(`匿名上报已移除：旧档位 ${String(level)} 在启动、保存与定时检查后均无请求`, async (context) => {
     const home = await mkdtemp(join(tmpdir(), "dsh-no-analytics-"));
-    const dataDir = join(home, "dsh-decision-engine");
+    const dataDir = join(home, "plugins", "dsh-decision-engine");
     const previousHome = process.env.DSH_HOME;
     const requests = [];
     const timers = [];
