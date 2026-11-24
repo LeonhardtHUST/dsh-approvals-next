@@ -130,7 +130,7 @@ test("正常路径：旧数据目录整体搬到 plugins/ 下，内容原样、�
     assert.equal(existsSync(join(home, OLD_REL)), false, "旧目录应已消失（是搬走而不是复制）");
     assert.equal(data.configPath, movedConfig, "插件必须从新地址读配置");
     assert.equal(data.keyConfigured, true, "key 必须仍然可读——这正是本组测试要防的故障");
-    // 老用户不能被当成全新安装（DEC-062）：默认开免费模型会顶掉他本地的 key。
+    // 老用户不能被当成全新安装（上游 DEC-062）：默认开免费模型会顶掉他本地的 key。
     assert.equal(data.serverProvider.enabled, false, "迁移过的老用户默认仍应是关");
   } finally {
     globalThis.fetch = originalFetch;

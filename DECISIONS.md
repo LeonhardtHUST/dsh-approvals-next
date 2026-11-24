@@ -2,6 +2,32 @@
 
 <!-- APPEND-ONLY LOG: 新条目插入到此行之后 -->
 
+## DEC-091 选择性同步上游 2.0 功能与插件 metadata 简化（2026-11-24）
+
+**背景**：上游 `zuosus/dsh-decision-engine` 在 `ff75846..ea2cd1b` 之间新增 31 个提交，内容跨 2.0 线的功能（子代理模型决策点、插件数据目录、免费模型默认、配置页重构）与插件元数据简化。本仓库已分叉（移除匿名统计、guard / 审批改造、独立版本与站点），不能整段合并，只能按提交逐个挑选、逐个适配。本次同步日期 2026-11-24。
+
+**纳入并适配**：
+
+- `9c7f2e1` 插件介绍 / metadata 简化：`locale/en.json`、`locale/zh.json` 的 `meta.description`、`package.json` description、`lib/index.js` 头注释与 `site` 的 meta 统一成一套简短说法（九个决策点 + 免费模型全新安装默认开），不再堆功能清单。
+- `11134d8` 插件数据目录收进 `$DSH_HOME/plugins/dsh-decision-engine/`：一次性整目录迁移（旧 `$DSH_HOME/dsh-decision-engine/` → `plugins/`），新目录已存在时不覆盖不合并、旧目录不存在时不凭空创建、迁移失败回退读旧地址。（上游条目号 DEC-069。）
+- `2d1e8a0` 全新安装默认开「使用免费模型」，升级用户与已有配置用户保持关：判定只看本机是否曾写过配置（含旧目录、旧文件名、旧配置路径），探测异常一律按老用户处理；默认值只在合成配置时补，不落盘。（上游条目号 DEC-062。）
+- `0a04e86` + `600598b` 子代理模型决策点 `pointSpawnModel`：第 9 个决策点，新增 `lib/spawn-model.js`、`lib/spawn-model-tools.js`、`lib/adapters/spawn.js`，并常驻注册 `list_models` / `set_model` / `list_presets` 三个工具。决策模型只在宿主已授权的候选里挑模型与推理强度；优先级为派生调用的显式参数 > `set_model` > 决策模型 > 继承 lead；候选只剩 lead 当前路由、模型判 `keep` / 降级、或 lead 显式给了路由时不介入。
+- `ea2cd1b` 配置页视觉与可访问性重构：克制视觉系统 + 原生控件。本仓库 DEC-061 的原生下拉弹层样式不能丢，改为并入新的 `lib/client.config.css`，由 `scripts/sync-config-css.mjs` 从 `lib/client.js` 生成并可 `--check`。
+- `4bc9199` 面板顶部入口改为宣传 DSH 插件市场（`lib/client.js` 顶部链接，纯展示，不影响决策逻辑）。
+
+**有意未纳入**：
+
+- `425b363` 站点独立到 `zuosus/dsh-site`：本仓库仍保留自己的 `site/`，站点内容与部署另行维护，不跟随拆分。
+- `42af463` README 按 2.0 三卖点重写：本仓库 README 已按分叉定位（移除匿名统计、独立发布包）改写，直接套用会丢分叉事实。
+- `1b19db5` / `7d7f568` 上游 2.0.0 / 2.0.1 版本号：本仓库版本体系独立，本次不升版、不发布，`package.json` 仍为 `1.17.0`。
+- 站点市场索引、主题、push、mascot 等基础设施提交：属于上游站点线，与插件运行无关，本仓库站点自行维护。
+
+**适配边界**：本仓库既有的分叉改动必须保留——匿名统计移除（不生成安装 ID、不发安装心跳、不读写 `analytics.json`）、guard / 审批改造、DEC-061 原生下拉弹层样式（并入 `client.config.css`，不能整体覆盖 `lib/client.js`）。测试夹具路径改到 `plugins/` 下；`scripts/verify-wiring.mjs` 的决策点数量由 8 改为 9。新增 `test/plugin-dir-migration.test.js`、`test/fresh-install-default.test.js`、`test/spawn-adapter.test.js`、`test/spawn-model.test.js`、`test/config-design.test.js`。
+
+**验证（2026-11-24 实际执行）**：`node --test --test-timeout=60000 test/*.test.js` 为 1483 tests / 1483 pass / 0 fail；`node scripts/verify-wiring.mjs` 全部通过（含「决策点数量与实现一致（9 个）」）；`node scripts/sync-config-css.mjs --check` 通过；`node site/build.mjs` 构建成功。本文档整理阶段复跑了接线检查与 CSS 一致性检查，仍为通过；全量测试未在文档阶段重跑，沿用同步时的结果。
+
+**边界**：本次没有升版本（`package.json` 仍 `1.17.0`）、没有发布、没有推送、没有安装本机 profile、没有修改全局配置或凭据；上游的站点拆分与 2.0 版本号未跟进。截至 2026-11-24 的只读核对，npm 的 latest 仍是 `1.17.0`，而该已发布包的 description 仍是「八个决策点」的旧文案——说明本次 metadata 简化只存在于仓库，尚未随任何发布上线。上游的 DEC 编号与本仓库 APPEND-ONLY 日志不同源——本仓库 DEC-062 是安全档位改名、DEC-069 是 `route` 收紧，因此本条按 commit 记录，上游条目号只作来源括注，不当作本仓库条目引用。
+
 ## DEC-090 发布 1.16.5 并完成官方包核验（2026-11-17）
 
 按用户明确授权发布 `1.16.5`。发布源提交 `38f0d87019ab3b1ab275dc8faa8f39f7499a88db`；CI 入口 https://github.com/LeonhardtHUST/dsh-decision-engine/actions/runs/44095170847 通过，发布工作流 https://github.com/LeonhardtHUST/dsh-decision-engine/actions/runs/44095170831 通过，使用 OIDC 与 `--provenance`。

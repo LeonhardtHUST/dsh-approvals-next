@@ -96,8 +96,8 @@ const indexBody = `
       <div>
         <h3>dsh-decision-engine</h3>
         <p>
-          主模型动手前，用一个便宜的小模型做判断，决定放行、询问、拦截，
-          或换便宜模型、跳过一次昂贵调用。八个决策点逐个可切换。
+          主模型动手前，用一个决策小模型做判断，决定放行、询问、拦截，
+          或换便宜模型、跳过一次昂贵调用。九个决策点逐个可切换。
         </p>
         <div class="toc">
           <span class="badge green">默认只观察</span>
@@ -168,34 +168,41 @@ const pointsTable = table(
     ],
     [
       "4",
+      "<strong>子代理模型</strong>",
+      "<code>tools/pre-execute</code> → <code>agent/created</code>",
+      "仅派生 subagent；lead 显式指定模型或没有候选时不问",
+      "把调研类子任务下沉到便宜档",
+    ],
+    [
+      "5",
       "<strong>上下文压缩</strong>",
       "<code>agent/pre-step</code> → <code>ctx.compaction</code>",
       "仅实测 token 达触发线 ×70%",
       "省掉一次摘要调用",
     ],
     [
-      "5",
+      "6",
       "<strong>轮次延续</strong>",
       "<code>agent/turn-stopping</code>",
       "同一轮最多续一次",
       "避免空转一整轮",
     ],
     [
-      "6",
+      "7",
       "<strong>检索必要性</strong>",
       "<code>tools/pre-execute</code>",
       "仅检索类工具；其余工具零开销",
       "省搜索与结果 token",
     ],
     [
-      "7",
+      "8",
       "<strong>技能选择</strong>",
       "<code>tools/pre-execute</code>",
       "仅 <code>skill</code> 工具且候选非空",
       "省 2–5k / 次误加载",
     ],
     [
-      "8",
+      "9",
       "<strong>思维链翻译门槛</strong>",
       "<code>cotTranslation.translate()</code>",
       "本地预筛 + 同文本缓存",
@@ -268,14 +275,14 @@ const pluginBody = `
   <span class="eyebrow"><span class="dot"></span> DeepSeek Harness 插件 · MIT</span>
   <h1>dsh-decision-engine</h1>
   <p class="lede">
-    主模型动手前，先让一个<strong>便宜的小模型</strong>回答四个问题——
+    主模型动手前，先让一个<strong>决策小模型</strong>回答四个问题——
     <strong>风险、可逆性、任务相关性、注入嫌疑</strong>——再决定放行、询问、
     拦截，或者换个便宜模型、干脆跳过这次昂贵调用。默认 <code>shadow</code>：
     只记录，不打断。
   </p>
   <div class="cta-row">
     <a class="btn btn-primary" href="#install">安装</a>
-    <a class="btn" href="#points">八个决策点</a>
+    <a class="btn" href="#points">九个决策点</a>
     <a class="btn" href="https://github.com/zuosus/dsh-decision-engine">GitHub</a>
   </div>
   ${codeBlock("dsh plugin add dsh-decision-engine")}
@@ -298,18 +305,18 @@ ${figure("/assets/promo.jpeg", "dsh-decision-engine 宣传图", "主模型动手
 <section class="wrap" id="what">
   <h2>它是什么</h2>
   <p class="sub">
-    一个便宜的<strong>判断层</strong>：一次约 1.9k token 的小模型调用，
-    去替代或阻止更贵的 LLM 开销。八个决策点全部实装，逐个可切换。
+    一个<strong>决策层</strong>：一次约 1.9k token 的小模型调用，
+    去替代或阻止更贵的 LLM 开销。九个决策点全部实装，逐个可切换。
   </p>
 
   <div class="stats">
-    <div class="stat"><span class="n">8</span><span class="l">个决策点，全部实装</span></div>
+    <div class="stat"><span class="n">9</span><span class="l">个决策点，全部实装</span></div>
     <div class="stat"><span class="n">~1.9k</span><span class="l">token / 次决策</span></div>
     <div class="stat"><span class="n">0.5s</span><span class="l">p50 延迟</span></div>
     <div class="stat"><span class="n">shadow</span><span class="l">默认只记录不生效</span></div>
   </div>
 
-  ${figure("/assets/shot-config.png", "配置页：八个决策点逐个切换三态", "配置页：每个决策点有 关闭 / 观察 / 生效 三态，改完即保存")}
+  ${figure("/assets/shot-config.png", "配置页：九个决策点逐个切换三态", "配置页：每个决策点有 关闭 / 观察 / 生效 三态，改完即保存")}
 
   <div class="facts">
     ${fact("四个问题", "风险 · 可逆性 · 任务相关性 · 注入嫌疑。答案被解析成 <code>allow</code> / <code>ask</code> / <code>deny</code>，需要时还能替换模型、注入提示、跳过一次检索。")}
@@ -334,7 +341,7 @@ ${figure("/assets/promo.jpeg", "dsh-decision-engine 宣传图", "主模型动手
   ${codeBlock("cd ~/.dsh/profiles/desktop && pnpm add dsh-decision-engine")}
 
   <div class="facts">
-    ${fact("配置不用重填", "启动时把旧目录的配置与遥测自动搬到 <code>~/.dsh/dsh-decision-engine/</code>，只搬一次，不覆盖后来改的值。")}
+    ${fact("配置不用重填", "启动时把旧目录的配置与遥测自动搬到 <code>~/.dsh/plugins/dsh-decision-engine/</code>，只搬一次，不覆盖后来改的值。")}
     ${fact("本地开发", "<code>git clone</code> 后跑 <code>node scripts/migrate-profile.mjs --write</code>（默认只预览，带 <code>--write</code> 才写入并自动备份）。")}
     ${fact("0.5.0 起", "配置文件名从 <code>startlux.yml</code> 改为 <code>config.yml</code>，旧文件自动迁移，升级不用重填 key。")}
   </div>
@@ -359,7 +366,7 @@ ${figure("/assets/promo.jpeg", "dsh-decision-engine 宣传图", "主模型动手
 <div class="wrap"><hr class="rule"></div>
 
 <section class="wrap" id="points">
-  <h2>八个决策点</h2>
+  <h2>九个决策点</h2>
   <p class="sub">全部实装，由你决定让决策模型进入哪些环节。挂载的 hook 只是实现细节。</p>
   ${pointsTable}
 
@@ -454,7 +461,7 @@ ${figure("/assets/promo.jpeg", "dsh-decision-engine 宣传图", "主模型动手
   </div>
 
   <h3>手工看一条记录</h3>
-  <p class="sub">把某个点切到「观察」，触发一次动作，读 <code>~/.dsh/dsh-decision-engine/telemetry.jsonl</code>：</p>
+  <p class="sub">把某个点切到「观察」，触发一次动作，读 <code>~/.dsh/plugins/dsh-decision-engine/telemetry.jsonl</code>：</p>
   <div class="facts">
     ${fact("detail", "<code>no-key</code> → key 没读到；<code>http-404</code> / <code>http-400</code> → 地址或模型不对；<code>answer-shape-mismatch</code> → 问题集要复核。")}
     ${fact("point", "<code>point=route, action=switch</code> 表示该点判出「本该下沉到便宜模型」；每条都带 <code>point</code> 与原始 <code>scores</code>。")}
@@ -651,7 +658,7 @@ await writeFile(
   path.join(DIST, "dsh-decision-engine/index.html"),
   page(
     "dsh-decision-engine — 给 DeepSeek Harness 的决策层",
-    "便宜的决策层：在主模型动手前，把当前状态与一组结构化问题发给小的决策模型，用它的概率化答案决定放行、询问、拦截、换模型或跳过。八个决策点全部已实装，默认 shadow 只记录不打断。",
+    "DeepSeek Harness 的决策层：主模型动手前，把当前状态与一组结构化问题发给决策小模型，用它的概率化答案决定放行、询问、拦截、换模型或跳过。九个决策点全部已实装，默认 shadow 只记录不打断。",
     pluginBody,
     ZH_PROJ
   )
@@ -671,7 +678,7 @@ await writeFile(
   path.join(DIST, "en/dsh-decision-engine/index.html"),
   page(
     "dsh-decision-engine — a judgement layer for DeepSeek Harness",
-    "A cheap judgement layer for DeepSeek Harness: sends state plus a set of structured questions to a small decision model and uses the probability-bearing answers to allow, ask, block, reroute or skip. All eight decision points implemented; shadow mode by default.",
+    "A decision layer for DeepSeek Harness: sends state plus a set of structured questions to a small decision model and uses the probability-bearing answers to allow, ask, block, reroute or skip. All nine decision points implemented; shadow mode by default.",
     pluginBodyEn,
     EN_PROJ
   )

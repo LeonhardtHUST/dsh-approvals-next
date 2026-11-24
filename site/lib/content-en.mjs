@@ -32,8 +32,8 @@ export const indexBodyEn = `
       <div>
         <h3>dsh-decision-engine</h3>
         <p>
-          Before the main model acts, a cheap small model judges — allow, ask,
-          block, switch to a cheaper model, or skip an expensive call. Eight
+          Before the main model acts, a small decision model judges — allow, ask,
+          block, switch to a cheaper model, or skip an expensive call. Nine
           decision points, individually switchable.
         </p>
         <div class="toc">
@@ -106,34 +106,41 @@ const pointsTableEn = table(
     ],
     [
       "4",
+      "<strong>Subagent model</strong>",
+      "<code>tools/pre-execute</code> → <code>agent/created</code>",
+      "Only on subagent spawns; skipped when the lead names a model or no candidates exist",
+      "Downshifts research-style subtasks to a cheaper tier",
+    ],
+    [
+      "5",
       "<strong>Context compaction</strong>",
       "<code>agent/pre-step</code> → <code>ctx.compaction</code>",
       "Only when measured tokens reach 70% of the trigger line",
       "Skips one summarisation call",
     ],
     [
-      "5",
+      "6",
       "<strong>Turn continuation</strong>",
       "<code>agent/turn-stopping</code>",
       "At most one steer per turn",
       "Avoids a wasted full turn",
     ],
     [
-      "6",
+      "7",
       "<strong>Retrieval necessity</strong>",
       "<code>tools/pre-execute</code>",
       "Retrieval tools only; zero overhead for everything else",
       "Saves search and result tokens",
     ],
     [
-      "7",
+      "8",
       "<strong>Skill selection</strong>",
       "<code>tools/pre-execute</code>",
       "Only the <code>skill</code> tool, and only with a non-empty candidate list",
       "Saves 2–5k per wrong load",
     ],
     [
-      "8",
+      "9",
       "<strong>COT translation gate</strong>",
       "<code>cotTranslation.translate()</code>",
       "Local pre-filter + same-text cache",
@@ -220,7 +227,7 @@ export const pluginBodyEn = `
   <span class="eyebrow"><span class="dot"></span> DeepSeek Harness plugin · MIT</span>
   <h1>dsh-decision-engine</h1>
   <p class="lede">
-    Before the main model acts, a <strong>cheap small model</strong> answers four
+    Before the main model acts, a <strong>small decision model</strong> answers four
     questions — <strong>risk, reversibility, task relevance, injection
     suspicion</strong> — and the result is to allow, ask, block, switch to a
     cheaper model, or skip an expensive call entirely. Defaults to
@@ -228,7 +235,7 @@ export const pluginBodyEn = `
   </p>
   <div class="cta-row">
     <a class="btn btn-primary" href="#install">Install</a>
-    <a class="btn" href="#points">Eight decision points</a>
+    <a class="btn" href="#points">Nine decision points</a>
     <a class="btn" href="https://github.com/zuosus/dsh-decision-engine">GitHub</a>
   </div>
   ${codeBlock("dsh plugin add dsh-decision-engine")}
@@ -251,19 +258,19 @@ ${figure("/assets/promo.jpeg", "dsh-decision-engine promo image", "A small model
 <section class="wrap" id="what">
   <h2>What it is</h2>
   <p class="sub">
-    A cheap <strong>judgement layer</strong>: one ~1.9k-token small-model call
-    replacing or preventing far more expensive LLM work. All eight decision
+    A <strong>decision layer</strong>: one ~1.9k-token small-model call
+    replacing or preventing far more expensive LLM work. All nine decision
     points are implemented and individually switchable.
   </p>
 
   <div class="stats">
-    <div class="stat"><span class="n">8</span><span class="l">decision points, all implemented</span></div>
+    <div class="stat"><span class="n">9</span><span class="l">decision points, all implemented</span></div>
     <div class="stat"><span class="n">~1.9k</span><span class="l">tokens per decision</span></div>
     <div class="stat"><span class="n">0.5s</span><span class="l">p50 latency</span></div>
     <div class="stat"><span class="n">shadow</span><span class="l">default: record only</span></div>
   </div>
 
-  ${figure("/assets/shot-config.png", "Config page: eight decision points with tri-state toggles", "Config page: each decision point has off / observe / enforce; edits save immediately")}
+  ${figure("/assets/shot-config.png", "Config page: nine decision points with tri-state toggles", "Config page: each decision point has off / observe / enforce; edits save immediately")}
 
   <div class="facts">
     ${fact("Four questions", "Risk · reversibility · task relevance · injection suspicion. The answer is parsed into <code>allow</code> / <code>ask</code> / <code>deny</code>, plus swapping the model, injecting a hint, or skipping a retrieval where needed.")}
@@ -289,7 +296,7 @@ ${figure("/assets/promo.jpeg", "dsh-decision-engine promo image", "A small model
   ${codeBlock("cd ~/.dsh/profiles/desktop && pnpm add dsh-decision-engine")}
 
   <div class="facts">
-    ${fact("No re-config", "On startup config and telemetry are auto-migrated into <code>~/.dsh/dsh-decision-engine/</code>, once only — later edits are never overwritten.")}
+    ${fact("No re-config", "On startup config and telemetry are auto-migrated into <code>~/.dsh/plugins/dsh-decision-engine/</code>, once only — later edits are never overwritten.")}
     ${fact("Local dev", "After <code>git clone</code>, run <code>node scripts/migrate-profile.mjs --write</code> (preview-only by default; <code>--write</code> applies with a backup).")}
     ${fact("Since 0.5.0", "Config file renamed from <code>startlux.yml</code> to <code>config.yml</code>; old files migrate automatically, no need to re-enter keys.")}
   </div>
@@ -314,7 +321,7 @@ ${figure("/assets/promo.jpeg", "dsh-decision-engine promo image", "A small model
 <div class="wrap"><hr class="rule"></div>
 
 <section class="wrap" id="points">
-  <h2>Eight decision points</h2>
+  <h2>Nine decision points</h2>
   <p class="sub">All implemented — you decide which ones the decision model joins. Hooks are implementation details.</p>
   ${pointsTableEn}
 
@@ -420,7 +427,7 @@ ${figure("/assets/promo.jpeg", "dsh-decision-engine promo image", "A small model
   </div>
 
   <h3>Reading one record</h3>
-  <p class="sub">Switch a point to observe, trigger its action, then read <code>~/.dsh/dsh-decision-engine/telemetry.jsonl</code>:</p>
+  <p class="sub">Switch a point to observe, trigger its action, then read <code>~/.dsh/plugins/dsh-decision-engine/telemetry.jsonl</code>:</p>
   <div class="facts">
     ${fact("detail", "<code>no-key</code> → key not found; <code>http-404</code> / <code>http-400</code> → wrong URL or model; <code>answer-shape-mismatch</code> → question set needs a second look.")}
     ${fact("point", "<code>point=route, action=switch</code> means \"this step should sink to a cheaper model\". Every line carries its <code>point</code> and raw <code>scores</code>.")}

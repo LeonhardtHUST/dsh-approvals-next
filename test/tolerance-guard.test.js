@@ -36,7 +36,7 @@ function setup({ tolerance = "default", approvalPolicy = "never", denyTool = fal
   writeFileSync(configPath, Object.entries({
     enabled: true, mode: "enforce", pointAuthorize: "enforce", guardPolicyMode: "enforce", tolerance,
     // 夹具显式关掉免费模型：本文件断言的是「问模型次数」，后台下发刷新会
-    // 多打一次 fetch 污染计数（DEC-062 只对新安装默认开）。
+    // 多打一次 fetch 污染计数（上游 DEC-062 只对新安装默认开）。
     serverProvider: false,
     provider: "bamboonode", baseUrl: "https://example.invalid/v1", model: "fixture-model",
     keyStorage: "config", bamboonodeApiKey: "fixture-not-a-real-credential",

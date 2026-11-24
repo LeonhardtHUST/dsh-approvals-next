@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Decision Engine",
-    "description": "A cheap judgement layer: before the main model acts, a small decision model answers structured questions (risk, reversibility, task relevance, injection suspicion) and the plugin allows, asks or blocks — or switches model, or skips an expensive call entirely. Works against any service exposing a decision endpoint (built-in system one / bamboonode / SiliconFlow presets, or a custom base URL). Shadow-first by default, fail-open on any error."
+    "description": "A decision layer for DeepSeek Harness: before the main model acts, a small decision model answers structured questions (risk, reversibility, task relevance, injection suspicion) so each call can be allowed, escalated or blocked — or rerouted to a cheaper model, or skipped entirely. A free decision model is built in and on by default for fresh installs; any service exposing a decision endpoint works too (built-in presets or a custom base URL). All nine decision points are implemented. Non-blocking by default; fail-open on any error."
   }
 }

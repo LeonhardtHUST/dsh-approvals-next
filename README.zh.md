@@ -4,7 +4,7 @@
 
 ![dsh-decision-engine — DeepSeek Harness 决策引擎](docs/assets/hero.jpeg)
 
-**提供免费决策模型**
+**提供免费决策模型（全新安装默认开启）**
 
 [网站](https://dsh.zuos.us/dsh-decision-engine/) ·
 [config.example.yml](config.example.yml) · [DECISIONS.md](DECISIONS.md)
@@ -15,15 +15,22 @@
 
 ## 隐私
 
-本分支已完全移除匿名使用上报：不再生成安装 ID，不发送安装事件或每日心跳，也不读取或更新旧的 `analytics.json`。旧的 `telemetryLevel` / `telemetryEndpoint` 配置不再生效。决策历史和「统计与对比」仅使用本地记录，继续保留；按用户配置调用决策服务与免费模型下发端点不受影响。
+本分支已完全移除匿名使用上报：不再生成安装 ID，不发送安装事件或每日心跳，也不读取或更新旧的 `analytics.json`。旧的 `telemetryLevel` / `telemetryEndpoint` 配置不再生效。决策历史和「统计与对比」仅使用本地记录，继续保留。
+
+全新安装默认开启「使用免费模型」（上游 DEC-062），开箱即可用、不必先填 key；升级用户与已有配置的用户保持原来的默认关闭，不会被悄悄改开关。免费通道可以随时在配置页关掉，关掉后插件只向你配置的决策服务发送请求。
+
+## 升级提示
+
+数据目录会自动从 `~/.dsh/dsh-decision-engine/` 迁移到 `~/.dsh/plugins/dsh-decision-engine/`，只搬一次；新目录已存在时不覆盖、不合并，迁移失败会继续读旧目录。配置、决策历史和统计会一起搬走。
 
 ## 功能
 
-**八个决策点**
+**九个决策点**
 
 - 工具授权
 - 模型路由
 - 子任务分派
+- 子代理模型
 - 上下文压缩
 - 轮次延续
 - 检索必要性

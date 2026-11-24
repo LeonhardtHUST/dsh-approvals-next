@@ -1,8 +1,8 @@
 # dsh-decision-engine 配置模板
 #
 # 用法：复制到数据目录，按需修改。
-#   mkdir -p ~/.dsh/dsh-decision-engine
-#   cp config.example.yml ~/.dsh/dsh-decision-engine/config.yml
+#   mkdir -p ~/.dsh/plugins/dsh-decision-engine
+#   cp config.example.yml ~/.dsh/plugins/dsh-decision-engine/config.yml
 #
 # 文件名是 config.yml：本插件早已不是「只服务 startlux 一家」的插件，
 # 而是任意决策服务（system one / bamboonode / 硅基流动 / custom）的决策层，
@@ -10,9 +10,10 @@
 # 升级不需要重新填 key。
 #
 # 插件按以下顺序找配置，取第一个存在的：
-#   ~/.dsh/dsh-decision-engine/config.yml          （首选位置）
-#   ~/.dsh/dsh-decision-engine/startlux.yml        （旧名，首次启动自动改名）
-#   ~/.dsh/dsh-startlux-decision/startlux.yml      （上一代数据目录；自动拷到新目录）
+#   ~/.dsh/plugins/dsh-decision-engine/config.yml   （首选位置）
+#   ~/.dsh/plugins/dsh-decision-engine/startlux.yml （旧名，首次启动自动改名）
+#   ~/.dsh/dsh-decision-engine/config.yml           （旧结构；整目录自动搬到 plugins/）
+#   ~/.dsh/dsh-startlux-decision/startlux.yml       （上一代数据目录；自动拷到新目录）
 #   ~/.dsh/plugins/dsh-startlux-decision/startlux.yml
 #   ~/.dsh/plugins/dsh-startlux-guard/startlux.yml
 #
@@ -210,7 +211,12 @@ keyStorage: credentials
 # 名字为什么是「使用免费模型」而不是「跟随服务端下发」：它确实是免费下发的模型，
 # 那是用户能直接感知到的事实；而配置页在这行说明下面还多一行小字「可能会失效」
 # ——这条免费通道由项目方自掏额度维护，随时可能停用或换 key。风险写在界面上，
-# 不给「免费」一个不存在的承诺。开关默认仍为 false，行为与改名前完全一样。
+# 不给「免费」一个不存在的承诺。
+#
+# 默认值（上游 DEC-062）：全新安装为 true（开箱即用，不用填 key）；升级用户与已有
+# 配置的用户仍是 false（不替老用户改开关、升级不主动联系该端点）。这里示例写
+# false 只是历史模板值——真正生效的缺省值由插件按「是否全新安装」决定，用户
+# 显式写下的 true/false 始终优先。
 #
 # 关于下发的那把 key（重要）：
 #   - 只保存在插件进程的内存里，**永不落盘**：不写本文件、不写 .credentials.yaml、
@@ -305,6 +311,38 @@ pointDelegate: off
 # delegateConfidenceFloor: 0.5  # 三选项均分 0.33，实测需 ≥0.5 才算有倾向
 # delegateBlockingFloor: 0.6    # 被本地事实阻塞时继续内联
 # delegateParallelFloor: 0.5    # 组队还需真并行才有意义
+
+# ---- 3b. 子代理模型：派生 subagent 时用哪个模型 -----------------------------
+# 非热路径。每次派生只问一次，且只在子代理确实会派生时才问。
+#
+# 它取代的是宿主「子代理原样继承 lead 的 provider / model / 推理强度」这条默认
+# 行为。那个默认值只对「lead 自己也在做同类工作」成立：让强模型去调研是浪费，
+# 让便宜档去改关键代码是返工。
+#
+# 决策模型**自己**在候选里挑一个模型和推理强度。候选来自宿主已有的信息，
+# 用户不需要为本插件配置任何路由：
+#   1. 宿主会话的 subagent/model-selection-policy — 你在 DSH 设置里已经配好的
+#      「允许子代理使用」的路由；
+#   2. 没有该策略时，退回 llm 适配器的真实枚举；
+#   3. 都没有时只保留 lead 当前路由（= 没有可选项，本点自动不介入）。
+#
+# 三道不介入的边界（任一成立就完全不动，子代理照旧继承）：
+#   1. lead 在派生调用里显式给了 provider/model — 显式选择永远优先；
+#   2. 候选里只有 lead 当前路由 — 问了也只会答「继承」；
+#   3. 决策模型判 keep 或降级 — 插件的判断是优化，不是正确性的必要条件。
+#
+# 注意：**继承永远是合法选项**。候选清单里 lead 当前路由排在第一位，模型
+# 认为任务确实需要那么强时，会主动选它。
+pointSpawnModel: off
+# spawnModelMaxCandidates: 12  # 送给决策模型的候选数上限（lead 当前路由另算）
+# spawnModelTools: [subagent, subagent_fork]  # preset 改名时同步改这里
+# spawnModelTaskChars: 1600   # 喂给决策模型的任务正文上限（字符）
+#
+# 另有两个模型可调用工具（与上面这个开关无关地常驻注册）：
+#   list_models  查 provider / model / effort 清单
+#   set_model    为**本会话后续派生**的子代理指定模型与强度（clear: true 撤销）
+#   list_presets 只读列出 agent preset
+# 优先级：派生调用里的显式参数 > set_model > 决策模型 > 继承 lead。
 
 # ---- 4. 上下文压缩：摘要 vs 只丢陈旧工具结果 -------------------------------
 # 非热路径。只在实测 token 达触发线（compactThresholdRatio × 窗口）才问。
@@ -437,7 +475,7 @@ guardFallbackReasoningEffort: ""
 # model、裁决、耗时、token，展开还能看到发给决策模型的现场（state）、
 # 问题（questions）与它回来的回答（answers）。
 #
-# 数据只落在本机 $DSH_HOME/dsh-decision-engine/logs/，**不经过任何网络请求**。
+# 数据只落在本机 $DSH_HOME/plugins/dsh-decision-engine/logs/，**不经过任何网络请求**。
 #
 # 关掉之后**完全不写任何日志**（不采集内容、不占磁盘，标签页也随之消失）
 # ——不是「写了藏起来」。明细里可能有会话正文与命令片段，用户说不记录
