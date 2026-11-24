@@ -14,7 +14,7 @@
 
 **安全边界**：这不是放宽 fail-closed——只读文法命中才跳过模型；未命中、写、删除、提权、外网、未知一律保持原有路径。`mandatory=requires_approval`/`deny` 仍在 listener 的 safe 快路径之前返回。契约不证明宿主 shell 环境干净（`BASH_ENV`、导出函数、PATH、`RIPGREP_CONFIG_PATH`、git 仓库配置的 textconv/promisor fetch 都是命令字符串之外的风险），这些仍由宿主沙箱与执行期守卫承担；残余风险与可能的误拒（命令参数里出现 `rm`/`sudo` 等裸词时先被旧正则升级）已记录，不在本次擅自收紧。
 
-**验证**：`test/guard-readonly-shell.test.js` 7 项（放行矩阵、拒绝矩阵、destructive/privileged 优先级、参数形状、分段、两条 mountGuard 端到端）；`node --test test/guard-*.test.js` 533/533；全量测试 1499/1499（本次新增 7 项后）；`node scripts/verify-wiring.mjs` 全部通过。独立只读复核用 140+ 条构造命令未发现写/删/提权/外网被误判为 `read_local`，并指出 `-s` 不可达、`-cN` 上限绕过、`workdir` 口径等问题；前两项已修并补测试，`workdir` 改为在注释中明确「宿主工作目录允许绝对路径，读取范围由沙箱约束」。
+**验证**：`test/guard-readonly-shell.test.js` 7 项（放行矩阵、拒绝矩阵、destructive/privileged 优先级、参数形状、分段、两条 mountGuard 端到端）；`node --test test/guard-*.test.js` 533/533；全量测试 1492/1492（含本契约新增 7 项）；`node scripts/verify-wiring.mjs` 全部通过。独立只读复核用 140+ 条构造命令未发现写/删/提权/外网被误判为 `read_local`，并指出 `-s` 不可达、`-cN` 上限绕过、`workdir` 口径等问题；前两项已修并补测试，`workdir` 改为在注释中明确「宿主工作目录允许绝对路径，读取范围由沙箱约束」。
 
 ## DEC-091 选择性同步上游 2.0 功能与插件 metadata 简化（2026-11-24）
 
@@ -40,7 +40,7 @@
 
 **独立复核后的修正（2026-11-24）**：复核发现两处需要收口的边界。其一，老用户判定原先只看配置文件，只用环境变量或 profile 配置、但已经跑出遥测 / 决策历史 / 日志的用户会被误判为全新安装，升级后开始请求授权端点；现在把新旧数据目录里的 `telemetry.jsonl`、`decisions.jsonl`、`stats.jsonl`、`logs/` 与迁移标记也算作老用户，并补了只种数据文件的用例。其二，上游在宿主没有子代理授权策略时会枚举全部 provider/model 作为候选，与宿主「无策略 = 只允许继承」的语义冲突；现在默认只保留 lead 当前路由（不介入），只有显式 `spawnModelEnumerateAll: true` 才枚举，并同步决策点文案、配置模板与测试。另修正 README 与站点英文标题残留的旧口号，并在配置模板注明 profile 层显式 `serverProvider: false` 在全新安装时会被当作 schema 默认值忽略。
 
-**验证（2026-11-24 实际执行）**：`node --test --test-timeout=60000 test/*.test.js` 为 1492 tests / 1492 pass / 0 fail（复核修正前为 1483）；`node scripts/verify-wiring.mjs` 全部通过（含「决策点数量与实现一致（9 个）」）；`node scripts/sync-config-css.mjs --check` 通过；`node site/build.mjs` 构建成功。本文档整理阶段复跑了接线检查与 CSS 一致性检查，仍为通过；全量测试未在文档阶段重跑，沿用同步时的结果。
+**验证（2026-11-24 实际执行）**：`node --test --test-timeout=60000 test/*.test.js` 为 1492 tests / 1492 pass / 0 fail（同步前基线 1483；其中 7 项属 DEC-092 的只读 shell 契约）；`node scripts/verify-wiring.mjs` 全部通过（含「决策点数量与实现一致（9 个）」）；`node scripts/sync-config-css.mjs --check` 通过；`node site/build.mjs` 构建成功。本文档整理阶段复跑了接线检查与 CSS 一致性检查，仍为通过；全量测试未在文档阶段重跑，沿用同步时的结果。
 
 **边界**：本次没有升版本（`package.json` 仍 `1.17.0`）、没有发布、没有推送、没有安装本机 profile、没有修改全局配置或凭据；上游的站点拆分与 2.0 版本号未跟进。截至 2026-11-24 的只读核对，npm 的 latest 仍是 `1.17.0`，而该已发布包的 description 仍是「八个决策点」的旧文案——说明本次 metadata 简化只存在于仓库，尚未随任何发布上线。上游的 DEC 编号与本仓库 APPEND-ONLY 日志不同源——本仓库 DEC-062 是安全档位改名、DEC-069 是 `route` 收紧，因此本条按 commit 记录，上游条目号只作来源括注，不当作本仓库条目引用。
 
