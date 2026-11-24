@@ -11,7 +11,7 @@
 
 [English](./README.md)
 
-给 DeepSeek Harness 的决策层：主模型动手之前，用一个便宜的决策小模型做结构化判断。
+给 DeepSeek Harness 的决策层：主模型动手之前，用一个决策小模型做结构化判断。
 
 ## 隐私
 

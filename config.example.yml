@@ -218,6 +218,10 @@ keyStorage: credentials
 # false 只是历史模板值——真正生效的缺省值由插件按「是否全新安装」决定，用户
 # 显式写下的 true/false 始终优先。
 #
+# 注意：全新安装时 profile 层传入的 serverProvider:false 会被当作 schema 默认值
+# 忽略（DSH 传进来的是完整默认值，无法区分用户显式选择）。要显式关闭免费模型，
+# 请在配置页操作或写进本文件。
+#
 # 关于下发的那把 key（重要）：
 #   - 只保存在插件进程的内存里，**永不落盘**：不写本文件、不写 .credentials.yaml、
 #     不进遥测 / 统计 / 决策明细；任何接口只回传末四位（…abcd）。
@@ -319,12 +323,13 @@ pointDelegate: off
 # 行为。那个默认值只对「lead 自己也在做同类工作」成立：让强模型去调研是浪费，
 # 让便宜档去改关键代码是返工。
 #
-# 决策模型**自己**在候选里挑一个模型和推理强度。候选来自宿主已有的信息，
-# 用户不需要为本插件配置任何路由：
+# 决策模型**自己**在候选里挑一个模型和推理强度。候选默认只来自宿主已有的授权：
 #   1. 宿主会话的 subagent/model-selection-policy — 你在 DSH 设置里已经配好的
 #      「允许子代理使用」的路由；
-#   2. 没有该策略时，退回 llm 适配器的真实枚举；
-#   3. 都没有时只保留 lead 当前路由（= 没有可选项，本点自动不介入）。
+#   2. 没有该策略时只保留 lead 当前路由（= 没有可选项，本点自动不介入）。
+#
+# 宿主自己的语义就是「没有策略 = 只允许继承」；插件不默认枚举全部模型去绕过它。
+# 确实需要「无策略时也允许全量枚举」的部署，显式打开 spawnModelEnumerateAll。
 #
 # 三道不介入的边界（任一成立就完全不动，子代理照旧继承）：
 #   1. lead 在派生调用里显式给了 provider/model — 显式选择永远优先；
@@ -336,6 +341,7 @@ pointDelegate: off
 pointSpawnModel: off
 # spawnModelMaxCandidates: 12  # 送给决策模型的候选数上限（lead 当前路由另算）
 # spawnModelTools: [subagent, subagent_fork]  # preset 改名时同步改这里
+# spawnModelEnumerateAll: false  # 无授权策略时是否全量枚举；默认 false 只允许继承
 # spawnModelTaskChars: 1600   # 喂给决策模型的任务正文上限（字符）
 #
 # 另有两个模型可调用工具（与上面这个开关无关地常驻注册）：

@@ -210,6 +210,7 @@ for (const id of ["route", "delegate", "spawnModel", "compact", "turnStop", "ret
 for (const key of [
   "spawnModelMaxCandidates",
   "spawnModelTools",
+  "spawnModelEnumerateAll",
   "spawnModelTaskChars",
   "pointSpawnModel",
 ]) {

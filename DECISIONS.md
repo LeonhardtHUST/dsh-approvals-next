@@ -24,7 +24,9 @@
 
 **适配边界**：本仓库既有的分叉改动必须保留——匿名统计移除（不生成安装 ID、不发安装心跳、不读写 `analytics.json`）、guard / 审批改造、DEC-061 原生下拉弹层样式（并入 `client.config.css`，不能整体覆盖 `lib/client.js`）。测试夹具路径改到 `plugins/` 下；`scripts/verify-wiring.mjs` 的决策点数量由 8 改为 9。新增 `test/plugin-dir-migration.test.js`、`test/fresh-install-default.test.js`、`test/spawn-adapter.test.js`、`test/spawn-model.test.js`、`test/config-design.test.js`。
 
-**验证（2026-11-24 实际执行）**：`node --test --test-timeout=60000 test/*.test.js` 为 1483 tests / 1483 pass / 0 fail；`node scripts/verify-wiring.mjs` 全部通过（含「决策点数量与实现一致（9 个）」）；`node scripts/sync-config-css.mjs --check` 通过；`node site/build.mjs` 构建成功。本文档整理阶段复跑了接线检查与 CSS 一致性检查，仍为通过；全量测试未在文档阶段重跑，沿用同步时的结果。
+**独立复核后的修正（2026-11-24）**：复核发现两处需要收口的边界。其一，老用户判定原先只看配置文件，只用环境变量或 profile 配置、但已经跑出遥测 / 决策历史 / 日志的用户会被误判为全新安装，升级后开始请求授权端点；现在把新旧数据目录里的 `telemetry.jsonl`、`decisions.jsonl`、`stats.jsonl`、`logs/` 与迁移标记也算作老用户，并补了只种数据文件的用例。其二，上游在宿主没有子代理授权策略时会枚举全部 provider/model 作为候选，与宿主「无策略 = 只允许继承」的语义冲突；现在默认只保留 lead 当前路由（不介入），只有显式 `spawnModelEnumerateAll: true` 才枚举，并同步决策点文案、配置模板与测试。另修正 README 与站点英文标题残留的旧口号，并在配置模板注明 profile 层显式 `serverProvider: false` 在全新安装时会被当作 schema 默认值忽略。
+
+**验证（2026-11-24 实际执行）**：`node --test --test-timeout=60000 test/*.test.js` 为 1492 tests / 1492 pass / 0 fail（复核修正前为 1483）；`node scripts/verify-wiring.mjs` 全部通过（含「决策点数量与实现一致（9 个）」）；`node scripts/sync-config-css.mjs --check` 通过；`node site/build.mjs` 构建成功。本文档整理阶段复跑了接线检查与 CSS 一致性检查，仍为通过；全量测试未在文档阶段重跑，沿用同步时的结果。
 
 **边界**：本次没有升版本（`package.json` 仍 `1.17.0`）、没有发布、没有推送、没有安装本机 profile、没有修改全局配置或凭据；上游的站点拆分与 2.0 版本号未跟进。截至 2026-11-24 的只读核对，npm 的 latest 仍是 `1.17.0`，而该已发布包的 description 仍是「八个决策点」的旧文案——说明本次 metadata 简化只存在于仓库，尚未随任何发布上线。上游的 DEC 编号与本仓库 APPEND-ONLY 日志不同源——本仓库 DEC-062 是安全档位改名、DEC-069 是 `route` 收紧，因此本条按 commit 记录，上游条目号只作来源括注，不当作本仓库条目引用。
 

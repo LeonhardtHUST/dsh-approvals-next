@@ -207,12 +207,23 @@ test("主路径：候选来自宿主授权清单，用户无需为本插件配�
   assert.deepEqual(input.current, { provider: "lead-prov", model: "lead-model" });
 });
 
-test("主路径：没有授权策略时退回适配器枚举", async () => {
+test("主路径：没有授权策略时只允许继承，不枚举全部模型", async () => {
   const lead = makeAgent({ sessionId: "lead-2b", origin: undefined });
-  // 刻意不给 session 塞策略事件。
+  // 刻意不给 session 塞策略事件，也不打开 spawnModelEnumerateAll。
   const runner = makeRunner({ answer: pick() });
   const llm = makeLlm();
   const { preExecute } = mount({ runner, llm });
+
+  await preExecute(subagentExec(lead), allow);
+  // 候选只剩 lead 当前路由 → 没有可选项，压根不该问。
+  assert.equal(runner.asked.length, 0, "无授权策略时不应把子代理挪到未授权路由");
+});
+
+test("主路径：显式开启 spawnModelEnumerateAll 后才退回适配器枚举", async () => {
+  const lead = makeAgent({ sessionId: "lead-2d", origin: undefined });
+  const runner = makeRunner({ answer: pick() });
+  const llm = makeLlm();
+  const { preExecute } = mount({ cfg: { ...CFG, spawnModelEnumerateAll: true }, runner, llm });
 
   await preExecute(subagentExec(lead), allow);
   const input = runner.asked[0].input;
@@ -222,7 +233,7 @@ test("主路径：没有授权策略时退回适配器枚举", async () => {
 });
 
 test("主路径：宿主与适配器都没有信息时，至少保留「继承」这一个选项", async () => {
-  const lead = makeAgent({ sessionId: "lead-2c", origin: undefined });
+  const lead = makeAgent({ sessionId: "lead-2d", origin: undefined });
   const runner = makeRunner({ answer: pick() });
   const llm = {
     listProviders: () => [],
@@ -396,6 +407,7 @@ test("不介入：llm 服务缺失的宿主", async () => {
 
 test("observe 模式：问了、记了，但不改路由", async () => {
   const lead = makeAgent({ sessionId: "lead-15", origin: undefined });
+  withPolicy(lead.session);
   const runner = makeRunner({ mode: "observe", answer: pick() });
   const { preExecute, created } = mount({ runner, llm: makeLlm() });
 
@@ -442,6 +454,7 @@ test("set_model 覆盖：优先级高于决策模型", async () => {
 
 test("set_model 覆盖：clear 之后回到自动判断", async () => {
   const lead = makeAgent({ sessionId: "lead-17", origin: undefined });
+  withPolicy(lead.session);
   const registered = [];
   const tools = { register: (def) => { registered.push(def); return () => {}; } };
   mountSpawnModelTools(
@@ -468,9 +481,7 @@ test("队列：并行派生按 description 配对，不靠到达顺序", async (
   // 宿主并发执行 create，`agent/created` 的到达顺序与工具调用顺序无关。
   // 两次派生拿到不同档位时，按 label 配对才不会串。
   const lead = makeAgent({ sessionId: "lead-18c", origin: undefined });
-  withPolicy(lead.session);
-  // 不给策略，让 llm 枚举出多条不同路由，两次 pick 不同模型。
-  lead.session.snapshotEvents = () => [];
+  // 显式打开全量枚举：本用例要的是多条候选里两次不同选择。
   let call = 0;
   const runner = makeRunner({
     answer: () => {
@@ -479,7 +490,7 @@ test("队列：并行派生按 description 配对，不靠到达顺序", async (
       return call === 1 ? pick("cheap", "cheap-model-a") : pick("cheap", "cheap-model-b");
     },
   });
-  const { preExecute, created } = mount({ runner, llm: makeLlm() });
+  const { preExecute, created } = mount({ cfg: { ...CFG, spawnModelEnumerateAll: true }, runner, llm: makeLlm() });
 
   await preExecute(subagentExec(lead, { description: "research" }), allow);
   await preExecute(subagentExec(lead, { description: "refactor" }), allow);
@@ -499,6 +510,7 @@ test("队列：并行派生按 description 配对，不靠到达顺序", async (
 
 test("队列：并行的两次派生各取各的档位", async () => {
   const lead = makeAgent({ sessionId: "lead-18", origin: undefined });
+  withPolicy(lead.session);
   const runner = makeRunner({ answer: pick() });
   const { preExecute, created } = mount({ runner, llm: makeLlm() });
 

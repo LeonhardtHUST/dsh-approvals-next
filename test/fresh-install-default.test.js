@@ -111,6 +111,26 @@ test("历史数据目录里的配置也算已有配置，默认仍关", async ()
   }
 });
 
+test("只有遥测 / 决策历史 / 日志等数据痕迹也算老用户，默认仍关", async () => {
+  // 「用过插件」不等于「存过配置文件」：只用环境变量或 profile 配置、但已经
+  // 跑出数据的用户同样不能被判成全新安装，否则升级后会开始请求授权端点。
+  for (const marker of [
+    "dsh-decision-engine/telemetry.jsonl",
+    "dsh-decision-engine/decisions.jsonl",
+    "dsh-decision-engine/logs/2026-11-24.log",
+    "dsh-decision-engine/stats.jsonl",
+    "dsh-decision-engine/decisions-log-migrated",
+  ]) {
+    const env = setup({ seedFiles: [marker] });
+    try {
+      const data = await env.status();
+      assert.equal(data.serverProvider.enabled, false, `${marker} 存在时不能当成新安装`);
+    } finally {
+      env.restore();
+    }
+  }
+});
+
 test("显式写入的 false 仍能被保存并生效——默认开不等于强制开", async () => {
   // 用户从配置页把开关拨到关，会经 PUT /config 落盘。下一次读取时 config.yml
   // 里有了显式的 false，必须盖过全新安装的缺省 true。这条钉住的是「开关还是

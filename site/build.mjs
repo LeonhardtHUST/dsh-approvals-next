@@ -677,7 +677,7 @@ await writeFile(
 await writeFile(
   path.join(DIST, "en/dsh-decision-engine/index.html"),
   page(
-    "dsh-decision-engine — a judgement layer for DeepSeek Harness",
+    "dsh-decision-engine — a decision layer for DeepSeek Harness",
     "A decision layer for DeepSeek Harness: sends state plus a set of structured questions to a small decision model and uses the probability-bearing answers to allow, ask, block, reroute or skip. All nine decision points implemented; shadow mode by default.",
     pluginBodyEn,
     EN_PROJ
