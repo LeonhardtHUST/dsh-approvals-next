@@ -3501,6 +3501,33 @@ test("决策模型参与点：隐藏重复的「工具授权」，其余点保�
   assert.ok(bodyText.includes("工具授权由上方单独控制"), "应说明工具授权在哪控制");
 });
 
+test("决策模型参与点：三态标出当前档位，保存提示位常驻不挤动布局", async () => {
+  const { tree } = await render(stateWith({}), { slots: { [SLOTS.decisions]: decisionsFixture } });
+  const points = findNode(tree, (node) => node.props?.key === "points");
+  assert.ok(points !== null, "没找到参与点容器");
+
+  const modes = [];
+  const walk = (node) => {
+    if (node === null || node === undefined || node === false) return;
+    if (Array.isArray(node)) return node.forEach(walk);
+    if (typeof node !== "object") return;
+    if (node.type === "button" && node.props?.className === "de-cfg__mode") modes.push(node);
+    walk(node.children);
+  };
+  walk(points);
+  assert.equal(modes.length, 3, "每个决策点应有三档按钮");
+  assert.deepEqual(
+    modes.map((node) => node.props["aria-pressed"]),
+    [false, false, true],
+    "当前档位必须带 aria-pressed，样式表才能保留选中背景",
+  );
+
+  const saving = findNode(points, (node) => node.props?.key === "saving");
+  assert.ok(saving !== null, "应始终渲染保存提示位");
+  assert.equal(saving.props.style.visibility, "hidden", "未保存时只隐藏，不卸载");
+  assert.equal(saving.props.style.width, "50px", "固定宽度，出现/消失不改变卡片布局");
+});
+
 test("自动审查回退：四策略可选，默认 session", async () => {
   const { text, controls } = await render(stateWith({}), { slots: { [SLOTS.decisions]: decisionsFixture } });
   const values = new Set();
