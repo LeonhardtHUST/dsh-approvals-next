@@ -43,14 +43,18 @@ function gitOutput(args) {
  * 同一个版本号可以多次安装，这个后缀让 profile 里的版本能区分是哪次构建。
  * 只用 semver 的 build metadata（+ 之后），不改变版本优先级，避免影响兼容性判断。
  */
-const BUILD_COMMIT = gitOutput(["rev-parse", "--short=12", "HEAD"]) || "nogit";
+const BUILD_COMMIT = gitOutput(["rev-parse", "--short=7", "HEAD"]) || "nogit";
 const BUILD_PATHS = [
   "lib", "locale", "package.json", "cordis.patch.yml", "config.example.yml",
   "icon.svg", "docs", "README.md", "README.zh.md", "scripts/migrate-profile.mjs",
 ];
 const BUILD_DIRTY = gitOutput(["status", "--porcelain", "--untracked-files=all", "--", ...BUILD_PATHS]).length > 0;
-const BUILD_TIME = new Date().toISOString().replace(/[-:.]/g, "");
-const BUILD_VERSION = `${BASE_VERSION}+dev.${BUILD_COMMIT}${BUILD_DIRTY ? ".dirty" : ""}.${BUILD_TIME}`;
+const BUILD_DATE = new Date();
+const pad2 = (value) => String(value).padStart(2, "0");
+// YYMMDDHHmmss，UTC；比完整 ISO 短一半，仍精确到秒、可读。
+const BUILD_TIME = `${String(BUILD_DATE.getUTCFullYear()).slice(2)}${pad2(BUILD_DATE.getUTCMonth() + 1)}${pad2(BUILD_DATE.getUTCDate())}${pad2(BUILD_DATE.getUTCHours())}${pad2(BUILD_DATE.getUTCMinutes())}${pad2(BUILD_DATE.getUTCSeconds())}`;
+const BUILD_TIME_ISO = BUILD_DATE.toISOString();
+const BUILD_VERSION = `${BASE_VERSION}+${BUILD_COMMIT}.${BUILD_TIME}${BUILD_DIRTY ? ".d" : ""}`;
 
 function usage(code = 2) {
   console.error(
@@ -179,7 +183,7 @@ const installedEntry = join(profileDir, "node_modules", PACKAGE_NAME, "lib", "in
 
 console.log(`仓库:    ${ROOT}`);
 console.log(`包:      ${PACKAGE_NAME}@${BUILD_VERSION}`);
-console.log(`构建:    commit ${BUILD_COMMIT}${BUILD_DIRTY ? "（工作树有未提交改动）" : ""}，UTC ${BUILD_TIME}`);
+console.log(`构建:    commit ${BUILD_COMMIT}${BUILD_DIRTY ? "（工作树有未提交改动）" : ""}，UTC ${BUILD_TIME_ISO}`);
 console.log(`实例:    profile=${options.profile}  (${profileDir})`);
 console.log(`DSH_HOME:${options.dshHome}`);
 if (!existsSync(profileManifestPath)) {

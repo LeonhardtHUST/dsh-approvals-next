@@ -119,10 +119,10 @@ node scripts/install-dev.mjs --dry-run          # 只打印将执行的命令
 安装版本会带上构建标识，便于区分同一基础版本的多次安装：
 
 ```text
-1.17.0+dev.0829d36.20261125T181949123Z
+1.17.0+1526468.261125103849
 ```
 
-后缀依次是 git commit 短 ID 与 UTC 构建时间；打包内容里有未提交改动时中间会多一段 `.dirty`。它只是 semver 的 build metadata，不改变版本优先级。
+`+` 后依次是 7 位 git commit 与 `YYMMDDHHmmss`（UTC）构建时间；打包内容里有未提交改动时末尾多一个 `.d`。它只是 semver 的 build metadata，不改变版本优先级。
 
 安装后需要重启对应 DSH 实例才会加载新构建；脚本不会自动重启，以免中断当前会话。
 
