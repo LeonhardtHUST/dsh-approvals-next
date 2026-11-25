@@ -96,6 +96,7 @@
     "verify:package": "node scripts/verify-package.mjs",
     "verify:release": "node scripts/verify-release.mjs",
     "pack:release": "vp pm pack --pack-destination release-artifacts --json",
+    "install:dev": "node scripts/install-dev.mjs",
     "verify": "node --test --test-timeout=60000 test/*.test.js && node scripts/verify-wiring.mjs"
   },
   "devDependencies": {

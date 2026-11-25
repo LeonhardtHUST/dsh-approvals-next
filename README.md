@@ -103,6 +103,19 @@ CI=true pnpm install --frozen-lockfile --os win32 --os linux --cpu x64 --libc gl
 
 只在一个平台开发时，直接 `vp install --frozen-lockfile` 即可。非 pnpm 启用的 shell 里 `vp` 不在 PATH，可用 `node_modules/.bin/vp`。
 
+### 一键安装到 DSH 实例
+
+把当前工作树打包并安装到指定 profile（已有安装会被覆盖；安装脚本会校验 `lib` 与仓库一致）：
+
+```bash
+node scripts/install-dev.mjs                    # 当前实例（$DSH_PROFILE，通常 web）
+node scripts/install-dev.mjs --profile desktop  # 指定 profile
+node scripts/install-dev.mjs --dsh-home /path   # 另一套 DSH_HOME
+node scripts/install-dev.mjs --dry-run          # 只打印将执行的命令
+```
+
+脚本用 `dsh plugin add` 完成安装与 bundle 选择，产物固定为 `release-artifacts/dev/dsh-decision-engine.tgz`，profile 依赖会记录为 `file:` 指向它。安装后需要重启对应 DSH 实例才会加载新构建；脚本不会自动重启，以免中断当前会话。
+
 ## 许可证
 
 MIT
