@@ -20,17 +20,37 @@
  */
 
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync } from "node:fs";
-import { homedir } from "node:os";
-import { join, relative, resolve } from "node:path";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 
 const ROOT = resolve(fileURLToPath(new URL("..", import.meta.url)));
 const MANIFEST = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"));
 const PACKAGE_NAME = MANIFEST.name;
-const VERSION = MANIFEST.version;
+const BASE_VERSION = String(MANIFEST.version).split("+")[0];
 const TARBALL = join(ROOT, "release-artifacts", "dev", "dsh-decision-engine.tgz");
+
+/** 读取 git 输出；失败时返回空串，不阻塞打包。 */
+function gitOutput(args) {
+  const result = spawnSync("git", args, { cwd: ROOT, encoding: "utf8" });
+  return result.status === 0 ? result.stdout.trim() : "";
+}
+
+/**
+ * 安装版本 = 基础版本 + commit + UTC 构建时间。
+ * 同一个版本号可以多次安装，这个后缀让 profile 里的版本能区分是哪次构建。
+ * 只用 semver 的 build metadata（+ 之后），不改变版本优先级，避免影响兼容性判断。
+ */
+const BUILD_COMMIT = gitOutput(["rev-parse", "--short=12", "HEAD"]) || "nogit";
+const BUILD_PATHS = [
+  "lib", "locale", "package.json", "cordis.patch.yml", "config.example.yml",
+  "icon.svg", "docs", "README.md", "README.zh.md", "scripts/migrate-profile.mjs",
+];
+const BUILD_DIRTY = gitOutput(["status", "--porcelain", "--untracked-files=all", "--", ...BUILD_PATHS]).length > 0;
+const BUILD_TIME = new Date().toISOString().replace(/[-:.]/g, "");
+const BUILD_VERSION = `${BASE_VERSION}+dev.${BUILD_COMMIT}${BUILD_DIRTY ? ".dirty" : ""}.${BUILD_TIME}`;
 
 function usage(code = 2) {
   console.error(
@@ -94,6 +114,28 @@ function run(command, args, { env = process.env, dryRun = false } = {}) {
   return result;
 }
 
+/** 打包并只改写 tarball 内的版本号，避免为了加后缀去改仓库 package.json。 */
+function packBuild(outPath, version) {
+  const temp = mkdtempSync(join(tmpdir(), "dsh-dev-pack-"));
+  const baseTarball = join(temp, "base.tgz");
+  const work = join(temp, "work");
+  try {
+    run(process.env.PNPM_BIN ?? "pnpm", ["pack", "--out", baseTarball]);
+    mkdirSync(work, { recursive: true });
+    run("tar", ["-xzf", baseTarball, "-C", work]);
+    const manifestPath = join(work, "package", "package.json");
+    const text = readFileSync(manifestPath, "utf8");
+    if (!/"version"\s*:/.test(text)) {
+      throw new Error(`打包内容里没有可改写的 version：${manifestPath}`);
+    }
+    writeFileSync(manifestPath, text.replace(/("version"\s*:\s*")[^"]+(")/, `$1${version}$2`));
+    mkdirSync(dirname(outPath), { recursive: true });
+    run("tar", ["-czf", outPath, "-C", work, "package"]);
+  } finally {
+    rmSync(temp, { recursive: true, force: true });
+  }
+}
+
 
 /** 把整棵 lib 目录按「相对路径 + 内容」哈希，用来确认 profile 里不是旧构建。 */
 function hashTree(root) {
@@ -136,20 +178,25 @@ const installedManifestPath = join(profileDir, "node_modules", PACKAGE_NAME, "pa
 const installedEntry = join(profileDir, "node_modules", PACKAGE_NAME, "lib", "index.js");
 
 console.log(`仓库:    ${ROOT}`);
-console.log(`包:      ${PACKAGE_NAME}@${VERSION}`);
+console.log(`包:      ${PACKAGE_NAME}@${BUILD_VERSION}`);
+console.log(`构建:    commit ${BUILD_COMMIT}${BUILD_DIRTY ? "（工作树有未提交改动）" : ""}，UTC ${BUILD_TIME}`);
 console.log(`实例:    profile=${options.profile}  (${profileDir})`);
 console.log(`DSH_HOME:${options.dshHome}`);
 if (!existsSync(profileManifestPath)) {
   console.log("提示: 该 profile 尚未初始化，dsh plugin 会按官方模板创建它。");
 }
 
-// 1) 打包当前工作树。固定输出路径，避免每次多一个版本文件，也方便 profile
-//    用稳定的 file: 路径重新安装。
+// 1) 打包当前工作树，并只改写 tarball 内的 version 为「基础版本+commit+时间」。
+//    固定输出路径，避免每次多一个版本文件，也方便 profile 用稳定的 file: 路径重新安装。
 if (!options.dryRun) {
   mkdirSync(join(ROOT, "release-artifacts", "dev"), { recursive: true });
   rmSync(TARBALL, { force: true });
 }
-run(process.env.PNPM_BIN ?? "pnpm", ["pack", "--out", TARBALL], { dryRun: options.dryRun });
+if (options.dryRun) {
+  console.log(`$ pnpm pack --out ${TARBALL}  # 打包内版本 ${BUILD_VERSION}`);
+} else {
+  packBuild(TARBALL, BUILD_VERSION);
+}
 if (!options.dryRun && !existsSync(TARBALL)) {
   console.error(`打包后没有找到 ${TARBALL}`);
   process.exit(1);
@@ -169,14 +216,13 @@ if (options.dryRun) {
   process.exit(0);
 }
 
-// 3) 验证安装结果：版本、bundle 选择、以及入口文件确实是本次打包的源码。
-//    只比对 lib/index.js 足够发现「pnpm 以为没变化、实际还是旧包」这种覆盖失败。
+// 3) 验证安装结果：版本（含本次构建后缀）、bundle 选择、以及 lib 树确实是本次源码。
 const installedManifest = readJson(installedManifestPath);
 const profileManifest = readJson(profileManifestPath);
 const installedVersion = installedManifest?.version;
 const bundles = profileManifest?.dsh?.profile?.bundles;
-if (installedVersion !== VERSION) {
-  console.error(`安装校验失败：期望 ${VERSION}，实际 ${String(installedVersion)}`);
+if (installedVersion !== BUILD_VERSION) {
+  console.error(`安装校验失败：期望 ${BUILD_VERSION}，实际 ${String(installedVersion)}`);
   process.exit(1);
 }
 if (!Array.isArray(bundles) || !bundles.includes(PACKAGE_NAME)) {
@@ -192,7 +238,7 @@ if (hashTree(join(profileDir, "node_modules", PACKAGE_NAME, "lib")) !== hashTree
   process.exit(1);
 }
 
-console.log(`\n已安装 ${PACKAGE_NAME}@${VERSION} 到 profile ${options.profile}`);
+console.log(`\n已安装 ${PACKAGE_NAME}@${BUILD_VERSION} 到 profile ${options.profile}`);
 console.log(`入口校验通过：${installedEntry}`);
 console.log(`tarball：${TARBALL}`);
 if (options.profile === (process.env.DSH_PROFILE ?? "web") && options.dshHome === (process.env.DSH_HOME ?? join(homedir(), ".dsh"))) {

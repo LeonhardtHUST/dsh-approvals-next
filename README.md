@@ -114,7 +114,17 @@ node scripts/install-dev.mjs --dsh-home /path   # 另一套 DSH_HOME
 node scripts/install-dev.mjs --dry-run          # 只打印将执行的命令
 ```
 
-脚本用 `dsh plugin add` 完成安装与 bundle 选择，产物固定为 `release-artifacts/dev/dsh-decision-engine.tgz`，profile 依赖会记录为 `file:` 指向它。安装后需要重启对应 DSH 实例才会加载新构建；脚本不会自动重启，以免中断当前会话。
+脚本用 `dsh plugin add` 完成安装与 bundle 选择，产物固定为 `release-artifacts/dev/dsh-decision-engine.tgz`，profile 依赖会记录为 `file:` 指向它。
+
+安装版本会带上构建标识，便于区分同一基础版本的多次安装：
+
+```text
+1.17.0+dev.0829d36.20261125T181949123Z
+```
+
+后缀依次是 git commit 短 ID 与 UTC 构建时间；打包内容里有未提交改动时中间会多一段 `.dirty`。它只是 semver 的 build metadata，不改变版本优先级。
+
+安装后需要重启对应 DSH 实例才会加载新构建；脚本不会自动重启，以免中断当前会话。
 
 ## 许可证
 
