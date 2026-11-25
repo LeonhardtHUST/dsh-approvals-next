@@ -95,6 +95,14 @@ vp run verify
 vp run verify:guard
 ```
 
+Windows 与 WSL 共用同一个仓库时，`node_modules` 需要同时包含两套原生可选依赖；只装当前平台会导致另一平台的 `commit-msg` hook 因缺少 `@voidzero-dev/vite-plus-<platform>` 绑定而失败（`Cannot find native binding`）。在 WSL 里可以这样一次装齐：
+
+```bash
+CI=true pnpm install --frozen-lockfile --os win32 --os linux --cpu x64 --libc glibc
+```
+
+只在一个平台开发时，直接 `vp install --frozen-lockfile` 即可。非 pnpm 启用的 shell 里 `vp` 不在 PATH，可用 `node_modules/.bin/vp`。
+
 ## 许可证
 
 MIT
