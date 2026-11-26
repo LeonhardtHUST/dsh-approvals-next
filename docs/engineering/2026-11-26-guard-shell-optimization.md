@@ -16,7 +16,7 @@
 | P2 回退尾延迟 | 已评估，未改配置；建议授权后 canary `guardDeadlineMs` + 低延迟回退路由 |
 | P3 非 bash 工具 | 已评估；建议只考虑 `ego_snapshot`/`ego_wait` 等只读子集，本轮不实现 |
 | 覆盖率脚本 | `scripts/audit-shell-coverage.mjs` 可复跑 189/4 173（4.53%）与 25/757（3.30%）；`sed -n` 评估为不划算 |
-| 合并/隔离 canary | main `--ff-only` 到 `a19ac82`；隔离 `canary` profile 安装并做 listener/安装包级 canary；live host 启动未监听，未完成 |
+| 合并/隔离 canary | main `--ff-only` 到 `1c8d92e`（含覆盖率脚本）；隔离 `canary` profile 安装并做 listener/安装包级 canary；live host 启动未监听，未完成 |
 | 验证 | `node --test --test-timeout=60000 test/*.test.js` 1509/1509；接线检查通过；独立只读复核判定可合并 |
 
 提交：
@@ -28,6 +28,8 @@
 - `9c6ed35` feat(guard): 审计补充 requestedMode 与只读命中
 - `7d6e3f1` fix(log): 统计与遥测读取容忍 NUL 前缀
 - `d1756fd` fix(guard): 保持 shell 工具旧正则口径（复核后修正）
+- `21c1854` feat(audit): 增加可复现 shell 覆盖率脚本
+- `1c8d92e` docs(engineering): 校正主 profile 与独立复核记录
 
 ## 1. P1a 段级危险词
 
@@ -126,7 +128,7 @@ node scripts/audit-shell-coverage.mjs --dsh-home /root/.dsh \
 
 ## 6. 合并、隔离 canary 与验证
 
-合并：`feat/guard-shell-classification` 已经独立复核，`main` 以 `--ff-only` 前进到 `a19ac82`；本轮新增的覆盖率脚本在后续分支，尚未合并。未 push。
+合并：`feat/guard-shell-classification` 已经独立复核，`main` 以 `--ff-only` 前进到 `a19ac82`；随后覆盖率脚本分支 `feat/guard-coverage-audit` 也以 `--ff-only` 合并，`main` 当前为 `1c8d92e`。未 push。
 
 隔离安装：
 
