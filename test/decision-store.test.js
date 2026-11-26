@@ -34,6 +34,7 @@ import {
   DecisionStore,
   buildDecisionRecord,
   maskSecrets,
+  parseJsonlLine,
   readTailLines,
   recordIdOf,
   truncateContent,
@@ -636,6 +637,91 @@ test("recordIdOf：优先用 id，老记录退回 ts#seq", () => {
   assert.equal(recordIdOf({ seq: 7 }), "#7");
   assert.equal(recordIdOf(null), "");
   assert.equal(recordIdOf({}), "");
+});
+
+// ------------------------------------------------- NUL 前缀容错（真机现场）
+//
+// 现场形态：上一条记录 `}\n` 之后是一段 `\u0000`（几百到一千多字节），
+// 下一条合法 JSON 直接粘在这段 NUL 后面（中间没有换行），于是整行
+// `JSON.parse` 失败、边界后的第一条记录丢失。零区来自 WSL2 非正常停止时
+// ext4「元数据已提交、数据未写回」的尾巴，不是 writer 写出来的字节。
+
+test("parseJsonlLine：剥掉行首/行尾 NUL 与控制字符，行中间 NUL 仍算坏行", () => {
+  const payload = { v: 1, sessionId: "s", action: "allow" };
+  const line = JSON.stringify(payload);
+  // 正常行行为不变。
+  assert.deepEqual(parseJsonlLine(line), JSON.parse(line));
+  // 真机上的形态：行首一大段 NUL。
+  assert.deepEqual(parseJsonlLine(`${"\u0000".repeat(1932)}${line}`), payload);
+  // 变体：换行被零区吞掉时，JSON 后面会拖着 NUL。
+  assert.deepEqual(parseJsonlLine(`${line}${"\u0000".repeat(64)}`), payload);
+  // 两头都有：空白 + NUL + DEL 混合。
+  assert.deepEqual(parseJsonlLine(`\u0000\t \u007f${line} \r\n\u0000`), payload);
+  // 行中间有 NUL：真正坏行，必须继续跳过，不能"猜"回一条记录。
+  assert.equal(parseJsonlLine(`${line.slice(0, -1)}\u0000}`), undefined);
+  // 写到一半的半行、非法 JSON、只剩 NUL、空行：都返回 undefined。
+  assert.equal(parseJsonlLine('{"v":1,"sessionId":"s"'), undefined);
+  assert.equal(parseJsonlLine("\u0000".repeat(32)), undefined);
+  assert.equal(parseJsonlLine(""), undefined);
+  assert.equal(parseJsonlLine("   \t"), undefined);
+  // 非字符串输入不抛错。
+  assert.equal(parseJsonlLine(undefined), undefined);
+});
+
+test("NUL 前缀的合法行仍能读出，真正坏行照旧跳过", async () => {
+  const { dir, cleanup } = tempDir();
+  try {
+    const store = new DecisionStore({ dir, getSplitMode: () => "single" });
+    mkdirSync(join(dir, "logs"), { recursive: true });
+    const before = record({ sessionId: "s", ts: "2026-11-25T19:19:28.716Z", tool: "before", action: "allow" });
+    const after = record({ sessionId: "s", ts: "2026-11-26T02:25:06.044Z", tool: "after", action: "deny" });
+    // 与真机一致：第一条记录 + `\n` + 464 字节 NUL + 下一条合法记录（无换行）。
+    // 末尾再放一条「JSON + NUL」的变体（换行被零区吞掉的情形）。
+    const tail = record({ sessionId: "s", ts: "2026-11-26T02:26:00.000Z", tool: "tail", action: "allow" });
+    const badInterior = `{"v":1,"sessionId":"s",\u0000"action":"deny"}`;
+    writeFileSync(
+      store.path,
+      `${JSON.stringify(compactRecord(before))}\n`
+        + `${"\u0000".repeat(464)}${JSON.stringify(compactRecord(after))}\n`
+        + `${badInterior}\n`
+        + '{"v":1,"sessionId":"s","half'
+        + "\n"
+        + `${JSON.stringify(compactRecord(tail))}${"\u0000".repeat(100)}`,
+      "utf8",
+    );
+    const page = await store.readForSession("s");
+    assert.equal(page.total, 3, "NUL 前缀不该让边界后的第一条记录丢失");
+    assert.deepEqual(
+      page.entries.map((entry) => entry.tool),
+      ["before", "after", "tail"],
+      "NUL 前缀/后缀的两条都要读出；中间有 NUL 的行与半行必须跳过",
+    );
+  } finally {
+    cleanup();
+  }
+});
+
+test("迁移：旧文件里的 NUL 前缀记录也能迁移，坏行仍跳过", async () => {
+  const { dir, cleanup } = tempDir();
+  try {
+    const good = { v: 1, seq: 1, ts: "2026-11-03T08:00:00.000Z", sessionId: "s", point: "authorize", action: "allow" };
+    const glued = { v: 1, seq: 2, ts: "2026-11-04T08:00:00.000Z", sessionId: "s", point: "authorize", action: "deny" };
+    writeFileSync(
+      join(dir, DECISIONS_FILE_NAME),
+      `${JSON.stringify(good)}\n`
+        + `${"\u0000".repeat(744)}${JSON.stringify(glued)}\n`
+        + `${JSON.stringify(good).replace("}", ",\u0000}")}\n`,
+      "utf8",
+    );
+    const store = utcStore(dir, { getSplitMode: () => "date" });
+    const migrated = await store.migrateLegacyOnce();
+    assert.equal(migrated, 2, "NUL 前缀的合法记录要迁移，行中间有 NUL 的坏行要跳过");
+    const page = await store.readForSession("s");
+    assert.equal(page.total, 2);
+    assert.deepEqual(page.entries.map((entry) => entry.action), ["allow", "deny"]);
+  } finally {
+    cleanup();
+  }
 });
 
 // ------------------------------------------------------------------ 分文件（T3）
