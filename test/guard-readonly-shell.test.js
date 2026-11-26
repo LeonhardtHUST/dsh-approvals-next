@@ -42,6 +42,25 @@ const allowedCommands = [
   "cat README.md | wc -l",
   "cat README.md | grep foo",
   "pwd && echo 'a | b'",
+  // 安全重定向、工作区内相对 cd、严格只读族
+  "pwd 2>/dev/null",
+  "pwd > /dev/null",
+  "pwd >> /dev/null",
+  "pwd 2>&1",
+  "ls -la 2>&1",
+  "echo ok > /dev/null",
+  "grep -rn foo src/ 2>/dev/null",
+  "cd src && ls",
+  "cd . && pwd",
+  "cd src; cat file",
+  "sort -u file",
+  "sort -r file | head",
+  "uniq -c file",
+  "cut -d: -f1 file",
+  "cut -f 1,3 file",
+  "cut -f1 file | sort",
+  "cat file | tr a b",
+  "grep foo file | tr -d '\\r'",
   // 与 `read` 工具同口径：读任意文件本来就不改变效果类型；是否放行敏感文件
   // 不是 guard（效果分类）能承担的职责。
   "cat .env",
@@ -68,6 +87,25 @@ test("unknown commands and arguments stay unresolved or keep their hazard classi
   const unresolved = [
     "pwd > /etc/x",
     "pwd >> fixture.log",
+    "pwd 2>fixture.log",
+    "pwd < fixture.txt",
+    "pwd >| fixture.log",
+    "echo ok > fixture.log",
+    "cd .. && ls",
+    "cd /etc && cat passwd",
+    "cd -",
+    "cd $HOME",
+    "cd src; cat ../outside.txt",
+    "sort -o out file",
+    "sort --compress-program=evil file",
+    "sort",
+    "uniq input output",
+    "uniq file1 file2",
+    "uniq",
+    "cut -d: -f1 file > out",
+    "cut -f1",
+    "tr a b",
+    "tr -d a",
     "ls $(whoami)",
     "ls `whoami`",
     "echo ${HOME}",
@@ -112,6 +150,32 @@ test("unknown commands and arguments stay unresolved or keep their hazard classi
     assert.equal(effect.known, false, command);
     assert.equal(effect.highImpact, true, command);
     assert.notEqual(evaluateMandatoryPolicy({ effect }).status, "safe", command);
+  }
+});
+
+test("workspace-root absolute paths are accepted, outside paths are not", () => {
+  const roots = ["/workspace"];
+  for (const command of [
+    "cat /workspace/file",
+    "cat '/workspace/file with spaces'",
+    "cd /workspace/src && ls",
+    "grep -n foo /workspace/src/file",
+    "sort /workspace/file",
+  ]) {
+    const contract = readOnlyShellContract({ toolName: "bash", args: bashArgs(command), roots });
+    assert.ok(contract, `${command} contract`);
+    const effect = classifyBash(command, {}, { workspaceRoots: roots });
+    assert.equal(effect.kind, "read_local", command);
+  }
+  for (const command of [
+    "cat /etc/passwd",
+    "cat /workspace-other/x",
+    "cd /workspace/../etc && cat passwd",
+    "cat /workspace/file:ads",
+    "cat /workspace/*",
+  ]) {
+    const effect = classifyBash(command, {}, { workspaceRoots: roots });
+    assert.notEqual(effect.kind, "read_local", command);
   }
 });
 
