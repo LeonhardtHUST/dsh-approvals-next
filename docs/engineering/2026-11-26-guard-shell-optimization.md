@@ -15,7 +15,9 @@
 | P2 日志 NUL 容错 | decision-store / stats-store / telemetry 读取统一经 `lib/log-line.js`；写入端未改 |
 | P2 回退尾延迟 | 已评估，未改配置；建议授权后 canary `guardDeadlineMs` + 低延迟回退路由 |
 | P3 非 bash 工具 | 已评估；建议只考虑 `ego_snapshot`/`ego_wait` 等只读子集，本轮不实现 |
-| 验证 | `node --test --test-timeout=60000 test/*.test.js` 1508/1508；接线检查通过；独立只读复核判定可合并 |
+| 覆盖率脚本 | `scripts/audit-shell-coverage.mjs` 可复跑 189/4 173（4.53%）与 25/757（3.30%）；`sed -n` 评估为不划算 |
+| 合并/隔离 canary | main `--ff-only` 到 `a19ac82`；隔离 `canary` profile 安装并做 listener/安装包级 canary；live host 启动未监听，未完成 |
+| 验证 | `node --test --test-timeout=60000 test/*.test.js` 1509/1509；接线检查通过；独立只读复核判定可合并 |
 
 提交：
 
@@ -64,6 +66,21 @@
 
 另：`workspaceRoots` 仅在宿主 `sandboxPolicy.resolve()` 返回 workspaceRoot 时非空；当前窗口是 `danger-full-access`，真实 roots 是否为空尚未在线验证，因此上表是上界，不是线上已实现收益。
 
+### 2.1 可复现的覆盖率脚本
+
+新增 `scripts/audit-shell-coverage.mjs`：只读 `$DSH_HOME` 的遥测、明细和会话 transcript，按 bash 调用重放 `readOnlyShellContract`，只输出族、命中率和粗粒度未命中原因（`syntax`/`unlisted`/`argument`），不输出原始命令/路径/会话 ID。
+
+```
+node scripts/audit-shell-coverage.mjs --dsh-home /root/.dsh \
+  --since 2026-11-25T14:30:00Z --until 2026-11-26T02:54:30Z
+```
+
+实测输出：4 173 条 bash，189 命中（4.53%），不带 roots 17（0.41%）；未命中 `syntax` 2 586、`unlisted` 820、`argument` 578。当前窗口 757 条，25 命中（3.30%），不带 roots 1（0.13%）。这些数字与 2026-11-26 审计一致，可由脚本复跑。
+
+### 2.2 `sed -n` 受限文法评估
+
+同一样本中 sed 共 31 条（25 条带 `-n`，6 条脚本是简单的 `1,120p` 这类范围打印）。即使把这 6 条全部安全纳入，合并窗口命中率也只从 4.53% 升到约 4.67%（+0.14%），当前窗口最多 +0.13%。为这点收益引入 sed 文法（必须排除 `w/e/r/s///w`、`-i`、`-f` 等写/执行面）不划算，**本轮不实现**；若以后 sed 形态占比明显上升，再单独设计并复核。
+
 ## 3. P2 日志 NUL 容错
 
 现场：进程切换边界出现几百到一千多字节 NUL，下一条合法 JSON 被粘在同一行，旧读取端整条丢弃。
@@ -107,20 +124,37 @@
 - `spawn_team_member` 是宿主生命周期操作，但会启动可自主行动的成员；先评估，不因“内部状态”直接放行。
 - `plugin_manager` 有真实安装/删除副作用；`web_search` 是外部网络；继续模型审查。
 
-## 6. 验证与边界
+## 6. 合并、隔离 canary 与验证
 
-实际执行：
+合并：`feat/guard-shell-classification` 已经独立复核，`main` 以 `--ff-only` 前进到 `a19ac82`；本轮新增的覆盖率脚本在后续分支，尚未合并。未 push。
 
-- `node --test --test-timeout=60000 test/*.test.js` → **1508 tests / 1508 pass / 0 fail**（reviewer 复核时 1507；本次 rawOnly 修正新增 1 条）。
+隔离安装：
+
+- `DSH_HOME=/tmp/dsh-canary-home`、profile `canary`，安装版本 `1.17.0+a19ac82.261126042654`；安装脚本校验 tarball/lib 与源码一致。
+- 主 profile（`/root/.dsh/profiles/web`）和主数据目录未触碰；隔离 home 无凭据。
+
+canary 结果（安装后的 lib，listener/fixture 级，不是 live 模型会话）：
+
+- 只读 `grep -nE 'sudo -u|rm -f' docs/fixture.md` → `fixture-delegate`，0 次模型调用；审计 `shell.family=grep`、`contract=read-only-shell`、`requestedMode=none`。
+- `rm -rf /tmp/fixture` / `sudo -u fixture true` → 本地 `deny`，0 次模型调用。
+- `git status`（未知）→ 仍走模型审查，fixture 下 `fallback-deny`。
+- 安装后的 `parseJsonlLine` 能读回 1 932 字节 NUL 前缀记录；行中间 NUL 仍跳过。
+- 隔离配置 `guardDeadlineMs: 10000`、`guardFallback: model`、`deepseek-account/deepseek-flash`、`reasoningEffort: off` 被解析；`guardReviewBudget` 返回 10 000，`fallbackSelection` 返回预期路由。
+- 尝试启动真实 host：`DSH_HOME=/tmp/dsh-canary-home dsh --profile canary --no-open --host 127.0.0.1 --port 3112`，约 70 秒内未监听端口且 stdout 为空，已停止；**live host canary 仍未完成**，不能把 listener 级结果写成线上行为。主实例未受影响。
+
+测试与检查：
+
+- `node --test --test-timeout=60000 test/*.test.js` → **1509 tests / 1509 pass / 0 fail**。
 - `node scripts/verify-wiring.mjs` → 全部接线检查通过。
-- 独立只读复核：`task-4` 可合并；唯一低风险偏差（`shell` rawOnly 归一化）已在 `d1756fd` 修正。
-- `verify:guard` 会重写 `bench/guard-revision/{gold.json,old-new.jsonl,report.json}`，不是只读脚本；reviewer 已还原，当前工作区 clean。
+- 独立只读复核：核心改动可合并；唯一低风险偏差（`shell` rawOnly 归一化）已在 `d1756fd` 修正。
+- `verify:guard` 会重写 `bench/guard-revision/{gold.json,old-new.jsonl,report.json}`，不是只读脚本；reviewer 已还原，工作区 clean。
 
-边界：未修改本机 profile、全局配置、凭据；未安装、未推送、未发布。覆盖率是本地只读重放的上界，真实 `workspaceRoots` 与线上收益需安装后 canary 验证。
+边界：主 profile、全局配置、凭据未动；隔离 profile 已安装、隔离配置已写；未推送、未发布。覆盖率是本地只读重放的上界，真实 `workspaceRoots` 与 live host 行为仍需 canary。
 
 ## 7. 下一步
 
-1. 安装到一份隔离 profile 做只读 canary，确认 `shell`/`requestedMode` 字段、NUL 首条回读、P1a 对真实 grep 的误拒消失；不安装主 profile，除非用户授权。
-2. 若继续追覆盖率：先补可复现的族/未命中原因聚合脚本；再评估 `sed -n` 受限文法，不为 10% 数字放宽 `git status/diff` 或写重定向。
-3. 回退 `guardDeadlineMs` 与低延迟路由的配置 canary（需授权）。
-4. 单独任务评估 `ego_snapshot`/`ego_wait` 契约；先拿 ego 插件 schema 与宿主副作用证据。
+1. live host canary 仍未完成：需要在隔离 home 有可用模型/启动条件下重跑，确认 `shell`/`requestedMode` 字段、NUL 首条回读、真实 grep 误拒消失；主 profile 仍不动。
+2. 覆盖率脚本已补：`scripts/audit-shell-coverage.mjs` 可复跑 189/4 173（4.53%）与 25/757（3.30%）；后续按 `missReasons` 数据决定是否扩族，不为 10% 数字放宽 `git status/diff`、`sed`、写重定向。
+3. `sed -n` 受限文法本轮评估为不划算：31 条 sed、25 条 `-n`、6 条简单范围打印，最多 +0.14%；不实现，除非形态占比明显变化。
+4. `guardDeadlineMs` 与低延迟路由已在隔离配置验证解析/函数行为；live 配置 canary 仍需可用模型会话。
+5. 单独任务评估 `ego_snapshot`/`ego_wait` 契约；先拿 ego 插件 schema 与宿主副作用证据。

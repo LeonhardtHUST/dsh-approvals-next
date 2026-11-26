@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readOnlyShellContract, splitShellSegments } from "../lib/guard/readonly-shell.js";
+import { readOnlyShellContract, readOnlyShellMiss, splitShellSegments } from "../lib/guard/readonly-shell.js";
 import { classifyToolEffect } from "../lib/guard/effects.js";
 import { evaluateMandatoryPolicy } from "../lib/guard/policy.js";
 import { mountGuard } from "../lib/guard/listener.js";
@@ -177,6 +177,14 @@ test("workspace-root absolute paths are accepted, outside paths are not", () => 
     const effect = classifyBash(command, {}, { workspaceRoots: roots });
     assert.notEqual(effect.kind, "read_local", command);
   }
+});
+
+test("readOnlyShellMiss reports coarse audit reasons without granting access", () => {
+  assert.equal(readOnlyShellMiss({ toolName: "bash", args: bashArgs("pwd") }), "none");
+  assert.equal(readOnlyShellMiss({ toolName: "bash", args: bashArgs("sed -n '1p' file") }), "unlisted");
+  assert.equal(readOnlyShellMiss({ toolName: "bash", args: bashArgs("sort -o out file") }), "argument");
+  assert.equal(readOnlyShellMiss({ toolName: "bash", args: bashArgs("echo 'unclosed") }), "syntax");
+  assert.equal(readOnlyShellMiss({ toolName: "pwsh", args: bashArgs("pwd") }), "not-applicable");
 });
 
 test("destructive and privileged tokens keep precedence over the read-only grammar", () => {
