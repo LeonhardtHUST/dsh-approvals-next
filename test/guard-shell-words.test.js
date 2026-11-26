@@ -86,8 +86,7 @@ test("real dangerous commands still win, including wrappers and code carriers", 
   }
 });
 
-test("uncertain shell syntax falls back to whole-command scanning", () => {
-  for (const command of [
+test("uncertain shell syntax falls back to whole-command scanning", () => {  for (const command of [
     "grep \"$(echo sudo)\" file",
     "echo `sudo`",
     "cat <<EOF\nsudo\nEOF",
@@ -97,6 +96,13 @@ test("uncertain shell syntax falls back to whole-command scanning", () => {
     assert.equal(result.uncertain, true, command);
     assert.equal(result.privileged, true, command);
   }
+});
+
+test("shell tool keeps original raw-regex semantics", () => {
+  assert.equal(classifyShellWords("grep 'sudo' f", { rawOnly: true }).privileged, false);
+  assert.equal(classifyShellWords("grep 'sudo' f").privileged, false);
+  assert.equal(classifyShellWords("sudo id", { rawOnly: true }).privileged, true);
+  assert.equal(classifyShellWords("rm -rf /", { rawOnly: true }).destructive, true);
 });
 
 test("read-only grep patterns containing sudo/rm are not locally hazard-classified", () => {
