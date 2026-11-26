@@ -539,6 +539,34 @@ test("统计存储：坏行被跳过，不影响其它行", async () => {
   }
 });
 
+test("统计存储：NUL 前缀/行尾 NUL 的合法行仍能读出，行中间 NUL 仍跳过", async () => {
+  // 真机形态：上一条记录 `}\n` 之后是被强杀进程留下的零区，下一进程的
+  // 第一条记录直接粘在 NUL 段后面（中间没有换行）。读取端必须剥掉两头污染。
+  const dir = await mkdtemp(join(tmpdir(), "de-stats-"));
+  try {
+    const normal = { ts: "2026-10-27T10:00:00.000Z", provider: "a" };
+    const glued = { ts: "2026-10-27T10:01:00.000Z", provider: "b" };
+    const tail = { ts: "2026-10-27T10:02:00.000Z", provider: "c" };
+    const badInterior = `{"ts":"2026-10-27T10:03:00.000Z","provider":\u0000"d"}`;
+    await writeFile(
+      join(dir, "stats.jsonl"),
+      `${JSON.stringify(normal)}\n`
+        + `${"\u0000".repeat(1357)}${JSON.stringify(glued)}\n`
+        + `${badInterior}\n`
+        + `${JSON.stringify(tail)}${"\u0000".repeat(64)}`,
+      "utf8",
+    );
+    const records = await new StatsStore({ dir }).read();
+    assert.deepEqual(
+      records.map((row) => row.provider),
+      ["a", "b", "c"],
+      "NUL 前缀/行尾的两条要读出；行中间有 NUL 的坏行必须跳过",
+    );
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test("统计存储：文件不存在时返回空数组", async () => {
   const dir = await mkdtemp(join(tmpdir(), "de-stats-"));
   try {
@@ -603,6 +631,30 @@ test("回填：从旧遥测推算历史统计，并标明是推算值", async ()
     assert.equal(records[1].inputTokens, 0, "降级没拿到答案，不该有 token");
     assert.equal(records[1].baseInputTokens, 0, "降级没有基线可言");
     assert.equal(records[1].durationMs, 8000, "降级的等待耗时是真实成本，要留着");
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("回填：遥测里 NUL 前缀的边界首条记录不再丢失", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "de-stats-"));
+  try {
+    const before = { ts: "2026-11-25T13:12:55.643Z", point: "authorize", model: "m1", action: "delegate", latencyMs: 640, inputTokens: 2000 };
+    const glued = { ts: "2026-11-25T14:32:48.240Z", point: "delegate", model: "m2", action: "delegate", latencyMs: 500, inputTokens: 1000 };
+    const tail = { ts: "2026-11-25T14:33:00.000Z", point: "delegate", model: "m3", action: "delegate", latencyMs: 400, inputTokens: 800 };
+    await writeFile(
+      join(dir, "telemetry.jsonl"),
+      `${JSON.stringify(before)}\n`
+        + `${"\u0000".repeat(744)}${JSON.stringify(glued)}\n`
+        + `${JSON.stringify(tail)}${"\u0000".repeat(32)}`,
+      "utf8",
+    );
+    const records = await backfillFromTelemetry({ dir });
+    assert.deepEqual(
+      records.map((row) => row.ts),
+      [before.ts, glued.ts, tail.ts],
+      "边界后的首条遥测（NUL 前缀）与尾部（NUL 后缀）都要回填",
+    );
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -1069,6 +1121,29 @@ test("迁移：给已有统计记录补上 mode（按时间戳匹配老遥测）
   }
 });
 
+test("迁移：遥测里 NUL 前缀的记录仍能参与按时间戳补 mode", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "de-stats-"));
+  try {
+    const ts = "2026-10-23T06:30:46.613Z";
+    await writeFile(
+      join(dir, "telemetry.jsonl"),
+      `${"\u0000".repeat(1932)}${JSON.stringify({ ts, tag: "guard", mode: "shadow", action: "delegate" })}\n`,
+      "utf8",
+    );
+    await writeFile(
+      join(dir, "stats.jsonl"),
+      `${JSON.stringify({ ts, provider: "unknown", model: "m1", point: "unknown", action: "delegate", inputTokens: 2565, outputTokens: 0, durationMs: 640, baseInputTokens: 2565, baseOutputTokens: 0, baseDurationMs: 640, inputSource: "api", outputSource: "unknown", estimated: true })}\n`,
+      "utf8",
+    );
+    const store = new StatsStore({ dir });
+    assert.equal(await store.fillMissingModesOnce(), 1, "被 NUL 前缀粘住的遥测也要进索引");
+    const records = await store.read();
+    assert.equal(records[0].mode, "observe", "老遥测的 shadow 应映射成 observe");
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test("迁移：已经有 mode 的记录不被覆盖", async () => {
   const dir = await mkdtemp(join(tmpdir(), "de-stats-"));
   try {
@@ -1152,6 +1227,36 @@ test("迁移：把已落盘的 estimated 记录按模型名补回 provider（只
     assert.equal(records[3].provider, "unknown", "真实的非 estimated 记录不能被误改");
     // 只做一次。
     assert.equal(await store.repairLegacyProviderOnce(), 0, "迁移只能做一次");
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("迁移：NUL 前缀的统计行与遥测行都参与 provider 修复", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "de-stats-"));
+  try {
+    const ts = "2026-10-23T06:30:46.613Z";
+    // 遥测提供归属（startlux → bamboonode），且被 NUL 前缀粘住；
+    // 统计行的 model 故意取不可反推的 "m1"，证明 provider 只能来自遥测索引。
+    await writeFile(
+      join(dir, "telemetry.jsonl"),
+      `${"\u0000".repeat(464)}${JSON.stringify({ ts, tag: "guard", point: "authorize", model: "startlux-decision-v1.1-27b-autothink", action: "delegate" })}\n`,
+      "utf8",
+    );
+    await writeFile(
+      join(dir, "stats.jsonl"),
+      `${"\u0000".repeat(744)}${JSON.stringify({ ts, provider: "unknown", model: "m1", point: "authorize", action: "delegate", inputTokens: 2000, outputTokens: 0, durationMs: 640, baseInputTokens: 2000, baseOutputTokens: 0, baseDurationMs: 640, inputSource: "api", outputSource: "unknown", estimated: true })}\n`,
+      "utf8",
+    );
+    const store = new StatsStore({ dir });
+    assert.equal(await store.repairLegacyProviderOnce(), 1, "NUL 前缀的统计行也要参与修复");
+    const records = await store.read();
+    assert.equal(records[0].provider, "bamboonode", "归属应来自被 NUL 前缀粘住的那条遥测");
+    assert.equal(
+      (await readFile(join(dir, "stats.jsonl"), "utf8")).includes("\u0000"),
+      false,
+      "回写时应把读取端剥掉的污染一并清掉",
+    );
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
