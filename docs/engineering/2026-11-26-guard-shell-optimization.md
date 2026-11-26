@@ -143,7 +143,7 @@ live host canary（实际执行，已停止）：
 - `git status`（未知）→ 仍走模型审查；`bailian/decision-model-preview` 完成（216 ms），`reasonCode=model-low-risk-advisory`，`defer_to_host`。这验证了隔离 profile 中的 System One `DASHSCOPE_API_KEY` 可用。
 - `rm`/`sudo` 的本地拒绝只在 listener/安装包级 canary 验证，没有在 live host 执行破坏性命令；这是有意的安全边界。
 - `guardDeadlineMs: 10000`、`guardFallback: model`、`deepseek-account/deepseek-flash`、`reasoningEffort: off` 已写入隔离配置并由 `guardReviewBudget`/`fallbackSelection` 验证；live 的 fallback 路由未触发（本次 `git status` 主模型直接低风险放行），不能写成已实测 fallback。
-- 测试后已停止隔离 host；3112 无监听、无残留进程。主实例未受影响。
+- 测试后已停止隔离 host；3112 无监听、无残留进程。主实例未受影响。测试后已把隔离 `.credentials.yaml` 清空为 `version: 1` + 空 `refs`/`records`（权限 600）；需要复跑 live canary 时再按同样选择复制，主凭据未动。
 
 测试与检查：
 
