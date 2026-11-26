@@ -55,6 +55,17 @@ test("audit keeps the raw mandatory reason beside the approval-availability reas
   assert.equal(createGuardAudit({ policyBlockReason: "" }).policyBlockReason, "unknown");
 });
 
+test("audit shell summary is family-only and privacy-safe", () => {
+  const audit = createGuardAudit({
+    toolName: "bash",
+    effect: { kind: "unknown", shell: { family: "grep", narrowed: true, uncertain: false, command: "sudo -u fixture /private/path" } },
+  });
+  assert.deepEqual(audit.shell, { family: "grep", narrowed: true, uncertain: false });
+  assert.doesNotMatch(JSON.stringify(audit), /sudo|private/);
+  assert.equal(createGuardAudit({ toolName: "bash", effect: { kind: "unknown", shell: { family: "/home/user/grep", narrowed: "yes", uncertain: 0 } } }).shell.family, "other");
+  assert.equal(Object.hasOwn(createGuardAudit({ toolName: "bash", effect: { kind: "unknown" } }), "shell"), false);
+});
+
 test("message verification summary has a fixed privacy-safe schema", () => {
   const context = { messageVerification: {
     senderId: "raw-sender-canary", rootId: "raw-root-canary", targetId: "raw-target-canary",
