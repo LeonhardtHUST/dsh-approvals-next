@@ -16,7 +16,7 @@
 | P2 回退尾延迟 | 已评估，未改配置；建议授权后 canary `guardDeadlineMs` + 低延迟回退路由 |
 | P3 非 bash 工具 | 已评估；建议只考虑 `ego_snapshot`/`ego_wait` 等只读子集，本轮不实现 |
 | 覆盖率脚本 | `scripts/audit-shell-coverage.mjs` 可复跑 189/4 173（4.53%）与 25/757（3.30%）；`sed -n` 评估为不划算 |
-| 合并/隔离 canary | main `--ff-only` 到 `1c8d92e`（含覆盖率脚本）；隔离 `canary` profile 安装并做 listener/安装包级 canary；live host 启动未监听，未完成 |
+| 合并/隔离 canary | main `--ff-only` 到 `1c8d92e`（含覆盖率脚本）；隔离 `canary` profile 用 web 模板重建并安装 `ce7e261`；复制必要凭据后 live host 在 3112 监听并完成 `pwd`/grep/git status 实测 |
 | 验证 | `node --test --test-timeout=60000 test/*.test.js` 1509/1509；接线检查通过；独立只读复核判定可合并 |
 
 提交：
@@ -132,32 +132,33 @@ node scripts/audit-shell-coverage.mjs --dsh-home /root/.dsh \
 
 隔离安装：
 
-- `DSH_HOME=/tmp/dsh-canary-home`、profile `canary`，安装版本 `1.17.0+a19ac82.261126042654`；安装脚本校验 tarball/lib 与源码一致。
-- 主配置（`/root/.dsh/plugins/dsh-decision-engine/config.yml`）与主 profile 的插件安装未动；主 profile 的 `cordis.patch.yml` 在 12:42:58 有一处主机侧写入，内容与 canary/本插件配置无关，未能 100% 归因；隔离 home 无凭据。
+- `DSH_HOME=/tmp/dsh-canary-home`、profile `canary`。初次 `plugin add` 生成的 profile 只有 `@deepseek-ai/dsh-base`，缺 `@deepseek-ai/dsh-web-app`，所以 `web` 不监听；随后用 `--from-default-profile web --dump-config` 把 profile 重建为 web 模板，再安装 main 构建 `1.17.0+ce7e261.261126102402`，profile bundles = base + web-app + decision-engine。
+- 凭据只从主 `.credentials.yaml` 选择必要项复制到隔离 home：`DASHSCOPE_API_KEY` ref + `deepseek-account-platform/device`、`deepseek-account-platform/default` 两个 grant；写入 `/tmp/dsh-canary-home/.credentials.yaml`，权限 600。值不打印、不进入会话/文档；主 `.env` 只有 `SSH_AUTH_SOCK`，未复制。主配置与主 profile 的插件安装未动；主 profile 的 `cordis.patch.yml` 在 12:42:58 有一处主机侧写入，内容与本轮 canary 无关，未能 100% 归因。
 
-canary 结果（安装后的 lib，listener/fixture 级，不是 live 模型会话）：
+live host canary（实际执行，已停止）：
 
-- 只读 `grep -nE 'sudo -u|rm -f' docs/fixture.md` → `fixture-delegate`，0 次模型调用；审计 `shell.family=grep`、`contract=read-only-shell`、`requestedMode=none`。
-- `rm -rf /tmp/fixture` / `sudo -u fixture true` → 本地 `deny`，0 次模型调用。
-- `git status`（未知）→ 仍走模型审查，fixture 下 `fallback-deny`。
-- 安装后的 `parseJsonlLine` 能读回 1 932 字节 NUL 前缀记录；行中间 NUL 仍跳过。
-- 隔离配置 `guardDeadlineMs: 10000`、`guardFallback: model`、`deepseek-account/deepseek-flash`、`reasoningEffort: off` 被解析；`guardReviewBudget` 返回 10 000，`fallbackSelection` 返回预期路由。
-- 尝试启动真实 host：`DSH_HOME=/tmp/dsh-canary-home dsh --profile canary --no-open --host 127.0.0.1 --port 3112`，约 70 秒内未监听端口且 stdout 为空，已停止；**live host canary 仍未完成**，不能把 listener 级结果写成线上行为。主实例未受影响。
+- 启动：`DSH_HOME=/tmp/dsh-canary-home dsh --profile canary --no-open --host 127.0.0.1 --port 3112`；3112 监听，页面可打开；模型选 `DeepSeek Account / DeepSeek-V4.1-Flash`（会话可正常生成）。
+- `pwd`（bash）→ 本地 `defer_to_host`，0 次模型调用；审计 `pluginVersion=1.17.0+ce7e261...`、`shell.family=pwd`、`contract=read-only-shell`、`requestedMode=none`。
+- `grep -nE 'sudo -u|rm -f' /tmp/dsh-canary-home/profiles/canary/package.json` → 本地 `defer_to_host`，0 次模型调用；审计 `shell.family=grep`、`contract=read-only-shell`。这正是修复前会被旧裸词正则拒绝的形态；host 实际执行后返回 exit 1（无匹配）。
+- `git status`（未知）→ 仍走模型审查；`bailian/decision-model-preview` 完成（216 ms），`reasonCode=model-low-risk-advisory`，`defer_to_host`。这验证了隔离 profile 中的 System One `DASHSCOPE_API_KEY` 可用。
+- `rm`/`sudo` 的本地拒绝只在 listener/安装包级 canary 验证，没有在 live host 执行破坏性命令；这是有意的安全边界。
+- `guardDeadlineMs: 10000`、`guardFallback: model`、`deepseek-account/deepseek-flash`、`reasoningEffort: off` 已写入隔离配置并由 `guardReviewBudget`/`fallbackSelection` 验证；live 的 fallback 路由未触发（本次 `git status` 主模型直接低风险放行），不能写成已实测 fallback。
+- 测试后已停止隔离 host；3112 无监听、无残留进程。主实例未受影响。
 
 测试与检查：
 
 - `node --test --test-timeout=60000 test/*.test.js` → **1509 tests / 1509 pass / 0 fail**。
 - `node scripts/verify-wiring.mjs` → 全部接线检查通过。
-- 独立只读复核（canary-checker）：合并状态、隔离安装/配置、canary 输出、覆盖率 189/4 173 与 25/757、sed 31/25/6、live host 未监听均通过；其“主 profile 措辞”建议已采纳。
+- 独立只读复核（canary-checker）：合并状态、隔离安装/配置、覆盖率 189/4 173 与 25/757、sed 31/25/6、以及当时 profile 缺 web-app 导致的“live host 未监听”均核验通过；其“主 profile 措辞”建议已采纳。该复核发生在 web 模板重建之前，**live host 结论已被后续实测取代**。
 - 独立只读复核：核心改动可合并；唯一低风险偏差（`shell` rawOnly 归一化）已在 `d1756fd` 修正。
 - `verify:guard` 会重写 `bench/guard-revision/{gold.json,old-new.jsonl,report.json}`，不是只读脚本；reviewer 已还原，工作区 clean。
 
-边界：主配置与主 profile 的插件安装未动；主 profile 有一处主机侧 `cordis.patch.yml` 写入，内容与 canary 无关且未 100% 归因；隔离 profile 已安装、隔离配置已写；未推送、未发布。覆盖率是本地只读重放的上界，真实 `workspaceRoots` 与 live host 行为仍需 canary。
+边界：主配置与主 profile 的插件安装未动；主 profile 有一处主机侧 `cordis.patch.yml` 写入，内容与 canary 无关且未 100% 归因；隔离 home 已安装 web 模板 + 插件，并写入仅含必要项的 `.credentials.yaml`（600）；隔离配置已写；live host 已停止；未推送、未发布。覆盖率是本地只读重放的上界，真实 `workspaceRoots` 在 `danger-full-access` 下的行为仍需单独统计。
 
 ## 7. 下一步
 
-1. live host canary 仍未完成：需要在隔离 home 有可用模型/启动条件下重跑，确认 `shell`/`requestedMode` 字段、NUL 首条回读、真实 grep 误拒消失；主 profile 仍不动。
+1. live canary 已完成 `pwd`/grep/git status 三条；仍可补：真实 destructive/privileged 的 live 拒绝（会触发审批卡，本轮有意未执行）、live fallback 路由（本次主模型低风险放行，未触发）。
 2. 覆盖率脚本已补：`scripts/audit-shell-coverage.mjs` 可复跑 189/4 173（4.53%）与 25/757（3.30%）；后续按 `missReasons` 数据决定是否扩族，不为 10% 数字放宽 `git status/diff`、`sed`、写重定向。
 3. `sed -n` 受限文法本轮评估为不划算：31 条 sed、25 条 `-n`、6 条简单范围打印，最多 +0.14%；不实现，除非形态占比明显变化。
-4. `guardDeadlineMs` 与低延迟路由已在隔离配置验证解析/函数行为；live 配置 canary 仍需可用模型会话。
+4. `guardDeadlineMs` 与低延迟回退路由已在隔离配置验证解析/函数行为；live fallback 未触发，仍需在自动审查/回退路径上单独 canary。
 5. 单独任务评估 `ego_snapshot`/`ego_wait` 契约；先拿 ego 插件 schema 与宿主副作用证据。
