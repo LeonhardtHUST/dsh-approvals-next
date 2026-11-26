@@ -131,7 +131,7 @@ node scripts/audit-shell-coverage.mjs --dsh-home /root/.dsh \
 隔离安装：
 
 - `DSH_HOME=/tmp/dsh-canary-home`、profile `canary`，安装版本 `1.17.0+a19ac82.261126042654`；安装脚本校验 tarball/lib 与源码一致。
-- 主 profile（`/root/.dsh/profiles/web`）和主数据目录未触碰；隔离 home 无凭据。
+- 主配置（`/root/.dsh/plugins/dsh-decision-engine/config.yml`）与主 profile 的插件安装未动；主 profile 的 `cordis.patch.yml` 在 12:42:58 有一处主机侧写入，内容与 canary/本插件配置无关，未能 100% 归因；隔离 home 无凭据。
 
 canary 结果（安装后的 lib，listener/fixture 级，不是 live 模型会话）：
 
@@ -146,10 +146,11 @@ canary 结果（安装后的 lib，listener/fixture 级，不是 live 模型会�
 
 - `node --test --test-timeout=60000 test/*.test.js` → **1509 tests / 1509 pass / 0 fail**。
 - `node scripts/verify-wiring.mjs` → 全部接线检查通过。
+- 独立只读复核（canary-checker）：合并状态、隔离安装/配置、canary 输出、覆盖率 189/4 173 与 25/757、sed 31/25/6、live host 未监听均通过；其“主 profile 措辞”建议已采纳。
 - 独立只读复核：核心改动可合并；唯一低风险偏差（`shell` rawOnly 归一化）已在 `d1756fd` 修正。
 - `verify:guard` 会重写 `bench/guard-revision/{gold.json,old-new.jsonl,report.json}`，不是只读脚本；reviewer 已还原，工作区 clean。
 
-边界：主 profile、全局配置、凭据未动；隔离 profile 已安装、隔离配置已写；未推送、未发布。覆盖率是本地只读重放的上界，真实 `workspaceRoots` 与 live host 行为仍需 canary。
+边界：主配置与主 profile 的插件安装未动；主 profile 有一处主机侧 `cordis.patch.yml` 写入，内容与 canary 无关且未 100% 归因；隔离 profile 已安装、隔离配置已写；未推送、未发布。覆盖率是本地只读重放的上界，真实 `workspaceRoots` 与 live host 行为仍需 canary。
 
 ## 7. 下一步
 
