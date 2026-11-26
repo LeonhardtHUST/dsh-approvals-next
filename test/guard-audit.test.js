@@ -60,10 +60,19 @@ test("audit shell summary is family-only and privacy-safe", () => {
     toolName: "bash",
     effect: { kind: "unknown", shell: { family: "grep", narrowed: true, uncertain: false, command: "sudo -u fixture /private/path" } },
   });
-  assert.deepEqual(audit.shell, { family: "grep", narrowed: true, uncertain: false });
+  assert.deepEqual(audit.shell, { family: "grep", narrowed: true, uncertain: false, contract: "none" });
   assert.doesNotMatch(JSON.stringify(audit), /sudo|private/);
+  const hit = createGuardAudit({
+    toolName: "bash",
+    effect: { kind: "read_local", reasonCodes: ["known-read-only-shell-command"], shell: { family: "grep", narrowed: true, uncertain: false } },
+  });
+  assert.equal(hit.shell.contract, "read-only-shell");
   assert.equal(createGuardAudit({ toolName: "bash", effect: { kind: "unknown", shell: { family: "/home/user/grep", narrowed: "yes", uncertain: 0 } } }).shell.family, "other");
   assert.equal(Object.hasOwn(createGuardAudit({ toolName: "bash", effect: { kind: "unknown" } }), "shell"), false);
+  assert.equal(createGuardAudit({ effect: { kind: "write_workspace", requestedMode: "workspace-write" } }).permission.requestedMode, "workspace-write");
+  assert.equal(createGuardAudit({ effect: { kind: "unknown", requestedMode: "full" } }).permission.requestedMode, "unknown");
+  assert.equal(createGuardAudit({ effect: { kind: "unknown", requestedMode: "invalid" } }).permission.requestedMode, "invalid");
+  assert.equal(createGuardAudit({ effect: { kind: "unknown" } }).permission.requestedMode, "unknown");
 });
 
 test("message verification summary has a fixed privacy-safe schema", () => {
