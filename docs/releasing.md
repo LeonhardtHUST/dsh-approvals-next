@@ -78,4 +78,10 @@ npm view @leonhardthust/dsh-decision-engine version --registry "https://registry
 
 ## 安装
 
-DSH 插件管理中使用 `@leonhardthust/dsh-decision-engine` 或指定 `@leonhardthust/dsh-decision-engine@1.16.6`。安装和启用是另外的用户动作，发布工作流不会修改本机 DSH profile。
+DSH 插件管理中使用 `@leonhardthust/dsh-decision-engine` 或指定 `@leonhardthust/dsh-decision-engine@1.16.6`。也可以用 CLI 装进指定 profile（`--profile` 在当前 `dsh plugin` 里是必填项，命令会同时把包登进该 profile 的 `dsh.profile.bundles`）：
+
+```bash
+dsh plugin --profile web add @leonhardthust/dsh-decision-engine
+```
+
+安装和启用是另外的用户动作，发布工作流不会修改本机 DSH profile。

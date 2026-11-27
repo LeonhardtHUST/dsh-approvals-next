@@ -20,9 +20,20 @@
 @leonhardthust/dsh-decision-engine@1.17.0
 ```
 
+或者用 DSH CLI 直接装进指定 profile（把 `web` 换成你自己的 profile 名；profile 不存在时会按官方模板初始化）：
+
+```bash
+dsh plugin --profile web add @leonhardthust/dsh-decision-engine
+
+# 指定版本
+dsh plugin --profile web add @leonhardthust/dsh-decision-engine@1.17.0
+```
+
+当前版本的 `dsh plugin` 必须带 `--profile`（`dsh --version` 可查；无 profile 会直接报 `--profile <name> is required`）。命令装完依赖会同时把插件登记进该 profile 的 `dsh.profile.bundles`，等同于在插件管理器里启用；装好后重启对应 DSH 实例才会加载新插件。
+
 ### 2. 启用并配置
 
-1. 在插件管理器中启用插件。
+1. 确认插件已启用（插件管理器安装需手动启用；CLI 安装会自动登记）。
 2. 打开插件配置页，选择决策服务并填写对应的 API Key。
 3. 先使用 `observe` 观察决策记录，确认结果符合预期后，再把需要拦截的决策点改为 `enforce`。
 4. 保存配置并重新开始一次会话。
