@@ -2,6 +2,25 @@
 
 <!-- APPEND-ONLY LOG: 新条目插入到此行之后 -->
 
+## DEC-093 Quick Start 补 DSH CLI 安装命令，并完成上游 2.3 线差异评估（2026-11-27）
+
+**背景**：两件互不相关的用户请求。一是文档缺口——README 的 Quick Start 只写了「在插件管理器里安装」，没有可直接复制的命令行安装方式，而 `dsh` 有 `plugin add`。二是上游 `zuosus/dsh-decision-engine` 在上次同步基线之后又走了 56 个提交（136 文件、+23 854/−2 505），需要判断哪些成果值得合并、哪些本分支已经有。
+
+**决定一：Quick Start 用 CLI 安装，并写明 `--profile` 是必填项。** 命令形态为 `dsh plugin --profile <name> add @leonhardthust/dsh-decision-engine`（可带 `@1.17.0` 指定版本）。依据是运行实装而非文档转述：本机 `dsh` 0.2.2-rc.5 的 `plugin` 子命令用 `requiredOption("--profile <name>")` 声明（宿主 `lib/bin-*.js` 的 `parseDshArgs`），现场验证 `dsh plugin list` 会报 `required option '--profile <name>' not specified`，只读执行 `dsh plugin --profile web list --depth 0` 正常返回 profile 依赖清单。安装后的登记行为也不是猜测：宿主 plugin-manager 的 `reconcile()` 会把「本次新增且声明了 `dsh.bundle` 的依赖」追加进 `dsh.profile.bundles`（`bundleManifest` 为空才降级为普通依赖并告警），profile 不存在时按官方模板初始化；`scripts/install-dev.mjs:214` 与本仓库 CI 也一直用这个入口。因此 README 写的是「装完即登记为 profile 层，等同于在插件管理器里启用，重启实例才加载」，`docs/releasing.md` 的安装段同步这一条。站点文档里上游遗留的 `dsh plugin add <pkg>`（无 `--profile`）不复用到本分支。
+
+**决定二：上游 56 个提交逐项评估后，本轮不合并任何代码。** 三份证据报告在 `docs/engineering/2026-11-27-upstream-sync/`：`guard.md`（13 个 guard/正确性提交）、`features.md`（provider/客户端能力，9 个主题）、`ui.md`（15 个界面提交），汇总结论与批次建议在同目录 `README.md`。要点：
+
+- **没有「上游修了而我们漏了」的高危缺陷。** 其中 7 项已具备或明确不适用：`00b467d` 的隔离域服务查找本分支 `lib/guard/context.js:13` 早已按 `agentPresets.serviceFor` → `actor.get` → 根 ctx 的顺序实现；`6e6ceb5`、`ace6e7e` 的补丁在本分支已完全等价存在（`git cherry` 判等价，本分支先修、上游 cherry-pick）；`31915ad`/`c403127`/`b233227` 的技能选择同项裁决、`decide` 第三参与统计四项都已在 `lib/points/spec.js`、`lib/stats.js`；`f52dec6` 的下拉弹层、`dd1a61d` 的端点测试位置本分支已实现且更完整；`0c7020e` 的 `patchDiffersFromServer` 在 `lib/client.js:3332`，本分支没有上游那批新字段可补。
+- **一处真实残留**：`8fdbe50` 那类缺陷的残形。本分支 `lib/scope.js:34` 已收集全部补丁目标、`:50` 按「任一越界即越界」判定，但 `:39` 的正则把 `*** Move File: 源 → 目标` 整行当一个路径，于是「移动到工作区外」被判成界内（本地复现：`kind: none`，而源越界那条判对只是字符串恰以越界路径开头）。属契约完备性缺口，成本 S。
+- **一处口径冲突**：`e3174c7` 把 turnStop 边界问句缺席改成 degraded 不留裁决，与本分支 `lib/points/spec.js:645` 的「缺席即 stop」相冲。本分支保留保守不续轮，可选只取「别把判不出来的 stop 记成正常裁决」。
+- **真正的新功能需授权**：`0d80604`（danger-full-access 交决策模型裁决，放宽审批边界）与免费模型兜底簇（`89f4875`+`c9290b2`+`242a875`+`adb1924`，前置 `9780303`，成本 L）。后者与本分支「免费模型全新安装默认开」同向，但需要先定 UI 位置与「开启后提前取免费配置」这条新增网络行为的取舍。
+- **明确不做**：`8bc61c6` 移除 bamboonode（本分支默认 provider，298 处引用，等同给老用户换服务商）、`6922956` model 级 capabilities（依赖链过长）、`5f3381e`/`cdf3336` 纯装饰、`3088056` 纯注释。
+- **两处事实校准**（写进报告，避免以后按错口径动手）：`ea2cd1b` 不是本分支 HEAD 的祖先（`git merge-base --is-ancestor` 退出码 1，实际分叉点是 `ff75846`），所以只能按代码现状对照；上游 DEC 编号与本仓库 APPEND-ONLY 日志不同源，落地必须新开本仓库编号。另外 `DEC-091` 里「`lib/client.config.css` 由 `scripts/sync-config-css.mjs` 从 `lib/client.js` 生成」方向写反了：脚本读 CSS 源注入 `client.js` 的 `CFG_SECTION_CSS` 区（`scripts/sync-config-css.mjs:6-20`），改样式一律改 CSS 再跑脚本。旧条目按 APPEND-ONLY 不改，以本条与实测为准。
+
+**验证**：文档与结论类改动，按仓库口径跑了相关检查——`vp run verify:wiring` 通过、`node --test test/detail-readme.test.js` 通过（守「插件页按宿主默认规则显示 README」的三条事实，与本次 README 改动直接相关）、`node scripts/sync-config-css.mjs --check` 通过（未动样式，确认无副作用）。上游提交的判定证据是 `git show <sha>` 与本分支 `grep`/`read` 到 `file:line`，外加一条本地复现脚本（`classifyWorkspaceTarget` 四种补丁输入）与一条只读 CLI 探测（`dsh plugin --profile web list`）。线上状态（上游 CDN 是否部署、服务商端点与额度、`max_questions` 现状）本任务无网络，未验证，报告里标了「待联网确认」。
+
+**边界**：本次只改文档（`README.md` 的 Quick Start、`docs/releasing.md` 安装段、`DECISIONS.md`、`TODO.md`、新增 `docs/engineering/2026-11-27-upstream-sync/` 四份报告）。没有合并任何上游提交、没有改业务代码或测试、没有升版本（`package.json` 仍 `1.17.0`）、没有推送、没有发布、没有安装或重启本机 profile（只跑了一次只读的 `dsh plugin --profile web list`）。上游同步批次、免费模型兜底、CDN 数据源归属与 `client-src` 拆分都需要用户另行决定。
+
 ## DEC-092 只读 bash 命令走本地契约，不再因回退模型审查超时被误拒（2026-11-24）
 
 **背景**：2026-11-24 的决策日志里有 24 条 `reasonCode=review-timeout`，形态完全一致：主决策模型（bailian）在 120–450ms 内正常返回，但因 `approval=never` 且结论是软性 `ask`，进入 `guardFallback=session` 的回退审查；回退用会话模型（`dsh-opencode-go/deepseek-v4.1-flash`）重跑一次审查，20 秒上限处超时，最终 deny，文案是「审查总时间预算已耗尽；未授予额外权限」。与此同时，所有 bash 命令（包括 `pwd && echo ok`、`git log … | head`）在 effects.js 里都被归为 `unknown`/`unparsed-high-impact-execution`，因此每一次只读 shell 调用都可能落到这条链路上。DEC-080 已把「shell 只读命令契约」列为未做项；本次补上。
