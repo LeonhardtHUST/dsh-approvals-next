@@ -29,7 +29,7 @@ dsh plugin --profile web add @leonhardthust/dsh-decision-engine
 dsh plugin --profile web add @leonhardthust/dsh-decision-engine@1.17.0
 ```
 
-当前版本的 `dsh plugin` 必须带 `--profile`（`dsh --version` 可查；无 profile 会直接报 `--profile <name> is required`）。命令装完依赖会同时把插件登记进该 profile 的 `dsh.profile.bundles`，等同于在插件管理器里启用；装好后重启对应 DSH 实例才会加载新插件。
+当前版本的 `dsh plugin` 必须带 `--profile`（`dsh --version` 可查；无 profile 会直接报 `error: required option '--profile <name>' not specified`）。命令装完依赖会同时把插件登记进该 profile 的 `dsh.profile.bundles`，等同于在插件管理器里启用；装好后重启对应 DSH 实例才会加载新插件。
 
 ### 2. 启用并配置
 

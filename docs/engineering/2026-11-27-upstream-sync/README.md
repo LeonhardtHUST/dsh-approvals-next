@@ -40,7 +40,7 @@
 
 ## 结论：已具备 / 明确不做
 
-- **已具备，无需动作**：`00b467d`（`lib/guard/context.js:13` 已是 `agentPresets.serviceFor` 优先）、`6e6ceb5`、`ace6e7e`（补丁等价）、`31915ad`、`c403127`、`b233227`（统计四项已在 `lib/stats.js`）、`f52dec6`、`dd1a61d`、`666e32f`、`785ef41`、`0c7020e`（`lib/client.js:3332` 已在，无新字段可补）、`905e2ee`（本分支无 `max_questions` 服务，随 provider 采纳一起做）。
+- **已具备，无需动作**：`00b467d`（`lib/guard/context.js:13` 已是 `agentPresets.serviceFor` 优先；取不到时保守失败、不回落根 ctx，比上游更严格）、`6e6ceb5`、`ace6e7e`（补丁等价）、`31915ad`、`c403127`、`b233227`（统计四项已在 `lib/stats.js`）、`f52dec6`、`dd1a61d`、`666e32f`、`785ef41`、`0c7020e`（`lib/client.js:3332` 已在，无新字段可补）、`905e2ee`（本分支无 `max_questions` 服务，随 provider 采纳一起做）。
 - **不适用**：`475bf68`（本分支不监听 `approval/request`）、`9a9f6ec`（依赖本分支不存在的 danger-full-access 裁决；注意本地 `telemetry.jsonl` 仍在写，删掉的是匿名上报）。
 - **明确不做**：`8bc61c6` 移除 bamboonode（本分支默认 provider，298 处引用，移植=给老用户换服务商）；`6922956` model 级 capabilities（依赖链过长、受益的 decisionmodels 预设本分支没有）；`5f3381e` icon / `cdf3336` hero（纯装饰）；`3088056`（纯注释）。
 - **需产品决策的单点**：`0d80604` danger-full-access 交决策模型裁决（放宽审批边界，L）；`e3174c7` turnStop 缺席即降级（与 `lib/points/spec.js:645` 的「缺席即 stop」口径冲突；可只取「别把判不出来的 stop 记成正常裁决」）。

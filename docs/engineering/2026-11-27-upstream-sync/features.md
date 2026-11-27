@@ -83,7 +83,7 @@
 **本分支现状**
 
 - UI 半边**已经实现且更细**：provider catalog 下发的是三态 `thinkModeSupport`（`lib/providers.js:1099`；各预设 `systemone:unknown / bamboonode:supported / siliconflow:unknown / perplexity:unsupported / openrouter:unsupported / bailian:unknown / tokenhub:unknown / custom:unknown`，见 `lib/providers.js:213`、`237`、`267`、`289`、`315`、`336`、`384`、`412`、`430`）。客户端按三态给 hint（`lib/client.js:2865-2878`、`8969`）并在 `unsupported` 时禁用下拉（`lib/client.js:8978`）——比上游 bool 多一个「未实测」语义，**不建议为对齐上游而退化**。
-- **传输层半边缺失**：`buildRequestBody` 无条件写 `think_mode`（`lib/providers.js:1051`），`resolveProvider` 也没有把 `thinkModeSupport` 带进解析结果；探测请求（`lib/index.js:3178`）走同一个构造器，因此同样会发。
+- **传输层半边缺失**：`buildRequestBody` 无条件写 `think_mode`（`lib/providers.js:1051`）；探测请求（`lib/index.js:3178`）走同一个构造器，因此同样会发。能力位其实已经可读到：`resolveProvider` 的内置分支与 custom 分支都返回了 `preset`（`lib/providers.js:866`、`:801`），只有服务端下发分支是 `preset: undefined`（`:931`）——所以 `provider.preset?.thinkModeSupport` 现成可用，改动只差「构造器加一个条件分支 + server 分支给默认值」，比下面估计的还小。
 
 **判定**
 

@@ -10,7 +10,7 @@
 
 **决定二：上游 56 个提交逐项评估后，本轮不合并任何代码。** 三份证据报告在 `docs/engineering/2026-11-27-upstream-sync/`：`guard.md`（13 个 guard/正确性提交）、`features.md`（provider/客户端能力，9 个主题）、`ui.md`（15 个界面提交），汇总结论与批次建议在同目录 `README.md`。要点：
 
-- **没有「上游修了而我们漏了」的高危缺陷。** 其中 7 项已具备或明确不适用：`00b467d` 的隔离域服务查找本分支 `lib/guard/context.js:13` 早已按 `agentPresets.serviceFor` → `actor.get` → 根 ctx 的顺序实现；`6e6ceb5`、`ace6e7e` 的补丁在本分支已完全等价存在（`git cherry` 判等价，本分支先修、上游 cherry-pick）；`31915ad`/`c403127`/`b233227` 的技能选择同项裁决、`decide` 第三参与统计四项都已在 `lib/points/spec.js`、`lib/stats.js`；`f52dec6` 的下拉弹层、`dd1a61d` 的端点测试位置本分支已实现且更完整；`0c7020e` 的 `patchDiffersFromServer` 在 `lib/client.js:3332`，本分支没有上游那批新字段可补。
+- **没有「上游修了而我们漏了」的高危缺陷。** 其中 7 项已具备或明确不适用：`00b467d` 要的 `agentPresets.serviceFor` 优先查找本分支早有（`lib/guard/context.js:13`），且更严格——有 actor 却取不到时直接保守失败、不回落根 ctx（`:27-28`，`test/guard-scoped-context.test.js:200-207` 断言 `rootCalls === 0`），与上游「最后无条件回落根 ctx」不同，但结论（该缺陷不存在）不变；`6e6ceb5`、`ace6e7e` 的补丁在本分支已完全等价存在（`git cherry` 判等价，本分支先修、上游 cherry-pick）；`31915ad`/`c403127`/`b233227` 的技能选择同项裁决、`decide` 第三参与统计四项都已在 `lib/points/spec.js`、`lib/stats.js`；`f52dec6` 的下拉弹层、`dd1a61d` 的端点测试位置本分支已实现且更完整；`0c7020e` 的 `patchDiffersFromServer` 在 `lib/client.js:3332`，本分支没有上游那批新字段可补。
 - **一处真实残留**：`8fdbe50` 那类缺陷的残形。本分支 `lib/scope.js:34` 已收集全部补丁目标、`:50` 按「任一越界即越界」判定，但 `:39` 的正则把 `*** Move File: 源 → 目标` 整行当一个路径，于是「移动到工作区外」被判成界内（本地复现：`kind: none`，而源越界那条判对只是字符串恰以越界路径开头）。属契约完备性缺口，成本 S。
 - **一处口径冲突**：`e3174c7` 把 turnStop 边界问句缺席改成 degraded 不留裁决，与本分支 `lib/points/spec.js:645` 的「缺席即 stop」相冲。本分支保留保守不续轮，可选只取「别把判不出来的 stop 记成正常裁决」。
 - **真正的新功能需授权**：`0d80604`（danger-full-access 交决策模型裁决，放宽审批边界）与免费模型兜底簇（`89f4875`+`c9290b2`+`242a875`+`adb1924`，前置 `9780303`，成本 L）。后者与本分支「免费模型全新安装默认开」同向，但需要先定 UI 位置与「开启后提前取免费配置」这条新增网络行为的取舍。

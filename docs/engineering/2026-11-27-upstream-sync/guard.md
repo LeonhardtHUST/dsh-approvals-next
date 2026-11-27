@@ -14,7 +14,7 @@
 | 上游提交 | 主题 | 本分支判定 | 合并方式 | 成本 | 风险 | 建议 |
 |---|---|---|---|---|---|---|
 | `8fdbe50` | 多目标补丁越界不被首个界内目标掩盖 | 主体已具备，Move File 箭头写法残留 | 手写（复制上游 split 逻辑 + 测试） | S | 低 | **P1** |
-| `00b467d` | 预设隔离域用 `agentPresets.serviceFor` | 已具备 | 不做 | — | — | 不做 |
+| `00b467d` | 预设隔离域用 `agentPresets.serviceFor` | 关键能力已具备（不回落根 ctx，更严格） | 不做 | — | — | 不做 |
 | `475bf68` | `approval/request` 监听必须 prepend | 不适用（本分支无该监听） | 不做，记为教训 | — | — | 不做 |
 | `0d80604` | danger-full-access 交决策模型裁决 | 新功能，本分支无此开关 | 需重新设计并授权 | L | 放宽审批边界 | P2/待授权 |
 | `9a9f6ec` | 升权裁决写遥测 | 依赖 `0d80604`，本分支无该裁决 | 随 `0d80604` 一起或不做 | — | — | 不做 |
@@ -48,7 +48,11 @@ move, source outside (arrow)  => kind: outside-workspace   outside: ["/w/outside
 
 ## 00b467d fix(guard): 预设隔离域里的宿主服务改用 agentPresets.serviceFor
 
-已具备。`lib/guard/context.js:13` 的 `guardService` 顺序与上游一致：先 `agentPresets.serviceFor(agent, name)`（`lib/guard/context.js:16-22`，命中记 `sources[name]="preset"`），再 `actor.get(name)`（`:23-27`），最后回落根 ctx（`:32`）。上游提交说明里也写明本 fork 用 `scopedService` 解决了同一问题。
+**上游要的能力已具备，但不是「与上游顺序一致」。** `lib/guard/context.js:13` 的 `guardService` 先问 `agentPresets.serviceFor(agent, name)`（`:16-22`，命中记 `sources[name]="preset"`）——这正是 `00b467d` 的关键一步（能穿预设隔离域），因此不需要合并。
+
+差异要说清：本分支在「有 actor、但 serviceFor 与 `actor.get` 都取不到」时**直接返回 `undefined`**（`lib/guard/context.js:27-28`，`sources="actor-unavailable"`），**不回落**根 `ctx.get`；根 ctx 那条只在 `agent?.ctx` 为空的 legacy 分支才走（`:30-32`）。上游第三步则是无条件 `ctx.get?.(name)`。本分支是刻意更严格，且有测试钉住：`test/guard-scoped-context.test.js:200-207` 断言 actor getter 缺失或抛错时 `rootCalls === 0`，不重试更宽的根上下文。
+
+判定仍是**无需动作**：结论（该缺陷在本分支不存在）成立，理由是「serviceFor 优先已实现 + 取不到时保守失败」，不是「顺序与上游逐字一致」。
 
 ## 475bf68 fix(guard): approval/request 必须 prepend
 
