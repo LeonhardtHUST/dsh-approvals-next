@@ -55,4 +55,8 @@ LOG-009：探测 [测试 fixture](../../test/engine.test.js) 的清理改为有�
 - 更窄权限返回 `DECISION_ENGINE_INVALID_PERMISSION_REQUEST`，真正扩大在 `never` 下返回 `DECISION_ENGINE_APPROVAL_DISABLED`；两者都不到审批后端或工具体。`ask` 只进入模拟审批，拒绝后不调度，审计记录审批结果 `rejected`。
 - 未注册工具返回 `UNKNOWN_TOOL`；注入的宿主钩子前拒绝不产生插件裁决。该对照不追认历史 `pdwsh`，也不声称验证了真实权限过滤器。
 
-与隔离 Web 加载/状态回读及固定运行窗口合并，满足 LOG-002/003 的隔离验收口径，不代表修改现用 profile 或验收真人审批、真实模型和生产部署。LOG-004 的统计回填与时间索引现在排除 `host_result`，独立保留历史格式和非 authorize 点位；生产落盘仍待取证。
+与隔离 Web 加载/状态回读及固定运行窗口合并，满足 LOG-002/003 的隔离验收口径，不代表修改现用 profile 或验收真人审批、真实模型和生产部署。LOG-004 的统计回填与时间索引现在排除 `host_result`，独立保留历史格式和非 authorize 点位；生产落盘仍待取证。直接在 Node 中导入隔离包完整入口尝试持久化验证时，临时包目录的 resolver 缺宿主注入的 `@deepseek-ai/schemastery`，停在 import，未交换工具或生成审计数据。这不抹掉上一轮 Web 宿主已成功加载该包的证据。
+
+### Windows 并发验收进展
+
+在独立同盘目录以 `git archive` 提供 `6f6592f`，缓存的纯 JS peer 依赖转为可读普通文件，不改原工作树/用户环境，以 native Windows Node v26.13.1、隔离 `DSH_HOME` 和离线守卫执行。定向 `engine` **56/56**、`server-provider-route` **12/12**，均零跳过和清理错误。默认并发首轮 **1526/1527**，零 `EPERM`/`ENOTEMPTY`/`EACCES`；唯一失败是路径测试无条件预期默认家目录，而实际正确使用了 runner 设置的隔离 `DSH_HOME`。已修正 fixture 同时断言默认及显式覆盖，Linux 带 `DSH_HOME` 定向 12/12。另有后台任务的离线拦截标记，未启动第 2、3 轮；保持离线守卫，后续应隔离对应测试启动任务，未完成 LOG-009。

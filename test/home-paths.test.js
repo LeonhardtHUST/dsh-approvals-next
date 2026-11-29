@@ -88,9 +88,20 @@ test("非波浪号路径原样返回", () => {
   assert.equal(expandHomePath("relative/x"), "relative/x");
 });
 
-test("dshHomePath 把子路径拼到家目录上", () => {
-  assert.equal(dshHomePath("dsh-decision-engine"), join(resolve(DEFAULT_HOME), "dsh-decision-engine"));
-  assert.equal(dshHomePath(), resolve(DEFAULT_HOME));
+test("dshHomePath 把子路径拼到默认家目录或显式 DSH_HOME", () => {
+  const previous = process.env[DSH_HOME_ENV];
+  try {
+    delete process.env[DSH_HOME_ENV];
+    assert.equal(dshHomePath("dsh-decision-engine"), resolve(DEFAULT_HOME, "dsh-decision-engine"));
+    assert.equal(dshHomePath(), resolve(DEFAULT_HOME));
+    const explicit = resolve(DEFAULT_HOME, "../fixture-explicit-home");
+    process.env[DSH_HOME_ENV] = explicit;
+    assert.equal(dshHomePath("dsh-decision-engine"), join(explicit, "dsh-decision-engine"));
+    assert.equal(dshHomePath(), explicit);
+  } finally {
+    if (previous === undefined) delete process.env[DSH_HOME_ENV];
+    else process.env[DSH_HOME_ENV] = previous;
+  }
 });
 
 test("同一 DSH_HOME 在不同写法下解析结果一致", () => {
