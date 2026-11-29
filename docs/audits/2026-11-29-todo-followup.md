@@ -46,3 +46,13 @@ LOG-009：探测 [测试 fixture](../../test/engine.test.js) 的清理改为有�
 由提交 `94b8e26` 打本地包，离线安装至临时 `DSH_HOME` 的 `canary` profile（Web 模板）；用独立回环端口启动，免费通道与插件守卫均关闭，不复制登录态或凭据。已安装包的 `auditId`、审计阶段与执行 token 关联标记可回读。按宿主正常启动 URL 获取临时 Cookie，仅访问该隔离实例的只读 `GET /api/decision-engine/status`，返回 200 并确认守卫、免费通道关闭。
 
 从**该已安装包**直接导入分类器、强制策略与审计构造器，不走工具执行或审批通道：五组虚构权限输入符合预期（同级为普通写权限分类；更窄/非法为拒绝；真正扩大或有效模式未知不放行）。另验证结果补记沿用相同 `auditId`，执行成功不补造宿主授权。隔离实例已停止，端口不再监听。此验收覆盖加载、状态可读与已装产物的分类，**未验证真实模型、完整宿主审批路径或高风险工具执行**，也没把新构建部署到现用 `web`。
+
+### 宿主管线复验
+
+[隔离验收脚本](../../scripts/verify-host-guard-pipeline.mjs) 导入已安装 DSH 0.2.2-rc.5 的 `ToolExecutionPipeline` 与隔离 profile 已装包的监听器，实际运行 `prepare → dispatch（仅允许时）→ complete`；事件总线、工具注册表、工具体和审批后端是内存替身。7 个场景通过，独立复跑一致：
+
+- `list_agents` 的只读替身在插件启用、禁用两组均成功，各只调度一次且零审批；启用时结果与裁决共享 `auditId`，`reported-success` 不被推定为 `allow`。
+- 更窄权限返回 `DECISION_ENGINE_INVALID_PERMISSION_REQUEST`，真正扩大在 `never` 下返回 `DECISION_ENGINE_APPROVAL_DISABLED`；两者都不到审批后端或工具体。`ask` 只进入模拟审批，拒绝后不调度，审计记录审批结果 `rejected`。
+- 未注册工具返回 `UNKNOWN_TOOL`；注入的宿主钩子前拒绝不产生插件裁决。该对照不追认历史 `pdwsh`，也不声称验证了真实权限过滤器。
+
+与隔离 Web 加载/状态回读及固定运行窗口合并，满足 LOG-002/003 的隔离验收口径，不代表修改现用 profile 或验收真人审批、真实模型和生产部署。LOG-004 的统计回填与时间索引现在排除 `host_result`，独立保留历史格式和非 authorize 点位；生产落盘仍待取证。

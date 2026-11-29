@@ -1,0 +1,124 @@
+// Manual, offline compatibility check using the installed DSH pipeline module.
+// Usage: node scripts/verify-host-guard-pipeline.mjs <host-pipeline.js> [guard-listener.js]
+// No real tool bodies, file IO, model calls, or human approval requests are dispatched.
+import assert from "node:assert/strict";
+import { resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+
+const [pipelinePath, listenerPath] = process.argv.slice(2);
+assert.ok(pipelinePath, "pass the installed dsh-tools pipeline module path");
+const { ToolExecutionPipeline } = await import(pathToFileURL(resolve(pipelinePath)).href);
+const { mountGuard } = await import(listenerPath
+  ? pathToFileURL(resolve(listenerPath)).href : new URL("../lib/guard/listener.js", import.meta.url));
+
+function fixture({ mode = "danger-full-access", approval = "never", guardEnabled = true, rejectRead = false } = {}) {
+  const hooks = new Map();
+  const audits = [], events = [], dispatched = [], requests = [];
+  const workspace = "/virtual-workspace";
+  let guard;
+  const tools = {
+    guard(fn) { guard = fn; },
+    checkGuards(exec) { return guard?.(exec); },
+    executable(name) {
+      if (!["list_agents", "write"].includes(name)) return undefined;
+      return {
+        name,
+        output: { schema: { type: "string" }, render: () => [] },
+        execute: () => { dispatched.push(name); return "in-memory"; },
+      };
+    },
+  };
+  const services = {
+    tools,
+    permissionPresets: { current: () => "fixture", resolve: () => ({ approval, sandbox: mode }) },
+    approval: {
+      overrideOf: () => approval,
+      request({ callId, toolName }) {
+        requests.push(toolName);
+        events.push({ type: "approval/asked", seq: 1, data: { id: "fixture-approval", callId, toolName } },
+          { type: "approval/decided", seq: 2, data: { id: "fixture-approval", outcome: "rejected" } });
+        return "rejected";
+      },
+    },
+    sandboxPolicy: { resolve: () => ({ mode, workspaceRoot: workspace }) },
+    fs: { resolve: async (path) => path, contains: (root, target) => target.startsWith(`${root}/`) },
+  };
+  // The actual host pipeline runs all stages. The transport, registry, body and
+  // approval backend are deterministic in-memory seams, not production services.
+  const ctx = {
+    tools,
+    get: (name) => services[name],
+    on: (event, fn) => hooks.set(event, fn),
+    waterfall: (_carrier, event, ...args) => hooks.get(event)?.(...args) ?? args.at(-1)(),
+    events: { dispatch: (_method, [, name]) => hooks.has(name) ? [hooks.get(name)] : [] },
+    logger: { warn(message) { assert.fail(message); } },
+  };
+  const agent = { id: "fixture-session", session: { id: "fixture-session", header: { cwd: workspace }, snapshotEvents: () => events } };
+  const pipeline = new ToolExecutionPipeline(ctx, rejectRead ? {
+    reject: (name) => name === "list_agents" ? new Error("fixture host pre-dispatch rejection") : undefined,
+  } : {});
+  if (guardEnabled) mountGuard(ctx, {
+    getConfig: () => ({ enabled: true, guardPolicyMode: "enforce" }), reloadOwnConfig: async () => {},
+    effectivePointModes: () => ({ authorize: "enforce" }), client: {},
+    logDecision: async ({ audit }) => audits.push(audit), recordGuardDetail() {},
+  });
+  return { audits, dispatched, requests, async run(name, args) {
+    const prepared = await pipeline.prepare({ agent, name, arguments: args, callId: "fixture-call", signal: new AbortController().signal });
+    const outcome = prepared.kind === "dispatch" ? await pipeline.dispatch(prepared.exec) : prepared;
+    return pipeline.complete(prepared.exec, outcome);
+  } };
+}
+
+for (const guardEnabled of [false, true]) {
+  const env = fixture({ guardEnabled });
+  assert.equal((await env.run("list_agents", {})).isError, false);
+  assert.deepEqual(env.dispatched, ["list_agents"]);
+  assert.deepEqual(env.requests, []);
+  assert.equal(env.audits.length, guardEnabled ? 2 : 0);
+  if (guardEnabled) {
+    const [decision, outcome] = env.audits;
+    assert.equal(decision.pluginReturnedAction, "defer_to_host");
+    assert.equal(decision.auditPhase, "plugin_decision");
+    assert.equal(outcome.auditId, decision.auditId);
+    assert.equal(outcome.auditPhase, "host_result");
+    assert.equal(outcome.effectOutcome, "reported-success");
+    assert.equal(outcome.hostFinalAction, "unknown");
+  }
+}
+
+const write = { file_path: "/virtual-workspace/fixture", content: "fixture", justification: "fixture only" };
+const narrower = fixture();
+const invalid = await narrower.run("write", { ...write, sandbox_permissions: "workspace-write" });
+assert.equal(invalid.isError, true);
+assert.equal(invalid.error.info.code, "DECISION_ENGINE_INVALID_PERMISSION_REQUEST");
+assert.equal(narrower.audits[0].reasonCode, "invalid-sandbox-permission-request");
+assert.deepEqual(narrower.dispatched, []);
+assert.deepEqual(narrower.requests, []);
+
+const noApproval = fixture({ mode: "workspace-write" });
+const denied = await noApproval.run("write", { ...write, sandbox_permissions: "danger-full-access" });
+assert.equal(denied.isError, true);
+assert.equal(denied.error.info.code, "DECISION_ENGINE_APPROVAL_DISABLED");
+assert.deepEqual(noApproval.dispatched, []);
+assert.deepEqual(noApproval.requests, []);
+
+const ask = fixture({ mode: "workspace-write", approval: "ask" });
+assert.equal((await ask.run("write", { ...write, sandbox_permissions: "danger-full-access" })).isError, true);
+assert.deepEqual(ask.requests, ["write"]);
+assert.deepEqual(ask.dispatched, []);
+assert.equal(ask.audits[0].pluginReturnedAction, "ask");
+assert.equal(ask.audits[1].hostApprovalStatus, "rejected");
+assert.equal(ask.audits[1].hostFinalAction, "unknown");
+
+// A host rejection before pre-execute must not produce a plugin decision row.
+const hostDenied = fixture({ rejectRead: true });
+assert.equal((await hostDenied.run("list_agents", {})).isError, true);
+assert.deepEqual(hostDenied.dispatched, []);
+assert.deepEqual(hostDenied.audits, []);
+const unknown = fixture({ guardEnabled: false });
+const missing = await unknown.run("fixture_unregistered_tool", {});
+assert.equal(missing.isError, true);
+assert.equal(missing.error.info.code, "UNKNOWN_TOOL");
+assert.deepEqual(unknown.dispatched, []);
+
+console.log("Host pipeline: 7 scenarios passed; no real side effects or model requests");

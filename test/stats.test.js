@@ -636,6 +636,25 @@ test("回填：从旧遥测推算历史统计，并标明是推算值", async ()
   }
 });
 
+test("回填和时间索引：宿主结果补记不是另一笔独立裁决", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "de-stats-"));
+  try {
+    const base = { point: "authorize", tag: "guard", provider: "bamboonode", model: "fixture", action: "defer_to_host" };
+    const decision = { ...base, ts: "2026-11-29T06:13:01.000Z", audit: { auditId: "fixture", auditPhase: "plugin_decision" } };
+    const result = { ...base, ts: "2026-11-29T06:13:02.000Z", audit: { auditId: "fixture", auditPhase: "host_result" } };
+    const legacy = { ...base, ts: "2026-11-29T06:13:03.000Z", audit: { call_id: "legacy" } };
+    const unrelated = { point: "delegate", tag: "delegate", ts: "2026-11-29T06:13:04.000Z", provider: "bamboonode", model: "fixture", action: "delegate" };
+    await writeFile(join(dir, "telemetry.jsonl"), [decision, result, legacy, unrelated].map((row) => JSON.stringify(row)).join("\n"));
+    const records = await backfillFromTelemetry({ dir });
+    assert.deepEqual(records.map((row) => [row.ts, row.point]), [[decision.ts, "authorize"], [legacy.ts, "authorize"], [unrelated.ts, "delegate"]]);
+    const index = await new StatsStore({ dir }).telemetryIndex();
+    assert.equal(index.point.get(decision.ts), "authorize");
+    assert.equal(index.point.has(result.ts), false);
+  } finally {
+    await rm(dir, { recursive: true, force: true, maxRetries: 6, retryDelay: 20 });
+  }
+});
+
 test("回填：遥测里 NUL 前缀的边界首条记录不再丢失", async () => {
   const dir = await mkdtemp(join(tmpdir(), "de-stats-"));
   try {
