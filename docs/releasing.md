@@ -1,6 +1,6 @@
 # npm 发布
 
-发布目标：`@leonhardthust/dsh-decision-engine`，当前版本 `1.17.0`，公开包。
+发布目标：`@leonhardthust/dsh-decision-engine`，本次发布版本 `1.17.1`，公开包。
 
 本分支基于 `zuosus/dsh-decision-engine` 的 MIT 代码，保留原作者与许可证；npm scope、源码仓库、bundle 引用和浏览器主模块 / charts chunk 标识已同步为本分支身份。内部 API、样式标识和用户数据目录保留旧名称以兼容已有配置。不要同时启用原包与本 scoped fork，它们提供相同的服务与页面。
 
@@ -9,6 +9,7 @@
 - `.github/workflows/ci.yml`：main push、PR、手动运行或发布工作流复用；Ubuntu 24.04 + Node.js 24 + Vite+ 1.6.0。执行 frozen install、完整测试与接线、隔离情景、实际打包和 tarball 检查。失败不会被忽略。
 - `.github/workflows/publish.yml`：每次 `main` push 自动检测版本。先比较整个 push 的 `before` 与当前 manifest，拒绝错误包名、非法或倒退版本；再只读查询 npmjs。当前版本已上传则跳过；当前版本高于 npmjs latest 且未上传则进入完整验证及发布。多提交 push 比较整个 push 前后，不仅比较 HEAD 的父提交。
 - 后续发版只需修改 `package.json` 版本并提交到 main；无需创建 tag 或手动点运行。发布依赖检测和本次提交的完整 CI 均成功，不跳过测试。稳定版本发布到 `latest`，预发布版本自动进入 `next`。
+- `1.17.1` 修复设置页保存竞态，减少设置页启动请求并统一两处审核档位控件；仅对已由宿主核验且不是调用者自身的活跃树根跳过无关的子代理目录查询，保留下游独立审批条件；按执行身份关联插件裁决与宿主结果，脱敏记录权限范围，不把宿主结果补记算成第二次裁决。审计和 Windows 并发验证详见 [复核记录](audits/2026-11-29-todo-followup.md)。
 - `1.17.0` 放宽危险操作的工作区/临时目录边界：仅在宿主确认执行 cwd、单个字面目标、非递归、非 `.git`、路径 containment 和可写沙箱等证据完整时交宿主执行；同时修复同树可接续 `send_message` 因 tools guard 注册时序导致的误拒，调用期动态注册并保留无 guard/树外目标的 fail-closed。该版本代码已通过仓库内验证，尚未安装到本机 profile。
 - `1.16.7` 修订原生审批结束后的拒绝消息：按用户拒绝、取消、审批通道不可用和无批准记录分别说明原因与下一步；保留 `DECISION_ENGINE_MANDATORY_DENY` 错误码，并附 `approvalOutcome` 分类字段。该版本代码已通过仓库内验证，尚未安装到本机 profile。
 - `1.16.6` 包含 codex-auto-review guardian 审核协议适配：精确模型使用 `outcome` 协议，普通模型保持 `action` 协议；回退档位能力不匹配时提前拒绝，设置页显示不兼容提示，连通性探针不回显模型正文。该版本代码已通过仓库内验证，尚未安装到本机 profile。
