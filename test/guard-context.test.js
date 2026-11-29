@@ -207,19 +207,58 @@ test("message verification distinguishes verified membership from guard registra
   assert.equal(outsider.availability.messageTarget.available, true);
 });
 
-test("root targets still require descendants queries and resident lookup failures stay closed", async () => {
-  const subagents = { rootOf: () => ({ id: "root" }), resolveName: () => "root", listDescendants: () => [] };
-  const exec = { name: "send_message", arguments: { agent: "root" } };
-  const root = await buildTrustedContext({ ...fixture({ subagents }), exec, downstreamPolicyEnforced: true });
-  assert.equal(root.messageVerification.verificationReason, "verified");
-  assert.equal(root.messageTarget.downstreamIndependentApproval, true);
-  assert.equal(root.availability.messageTarget.available, true);
-  subagents.listDescendants = () => { throw new Error("private-query-canary"); };
-  const failedRoot = await buildTrustedContext({ ...fixture({ subagents }), exec, downstreamPolicyEnforced: true });
-  assert.equal(failedRoot.messageVerification.verificationReason, "descendants-query-failed");
-  assert.equal(failedRoot.messageTarget.membership, "unknown");
-  assert.equal(failedRoot.hostEnforcement.internalMessage, "unknown");
-  subagents.resolveName = () => "target";
+test("exact live root skips broken descendant lookup but still needs independent policy", async () => {
+  let queries = 0;
+  const subagents = {
+    rootOf: () => ({ id: "root", session: { id: "root" } }),
+    resolveName: () => "root",
+    listDescendants: () => { queries += 1; throw new Error("private-query-canary"); },
+  };
+  const exec = { name: "send_message", arguments: { agent: "lead" } };
+  const scoped = (services = subagents) => {
+    const input = fixture({ subagents: services });
+    input.agent.ctx = { get: input.ctx.get };
+    return input;
+  };
+  for (const guard of [true, false]) {
+    const root = await buildTrustedContext({ ...scoped(), exec, downstreamPolicyEnforced: guard });
+    assert.equal(root.messageVerification.verificationReason, guard ? "verified" : "guard-not-registered");
+    assert.equal(root.messageTarget.downstreamIndependentApproval, guard ? true : "unknown");
+    assert.equal(root.messageTarget.membership, "same-tree");
+    assert.equal(root.availability.messageTarget.available, true);
+    assert.ok(root.evidence.some((entry) => entry.field === "messageTarget" && entry.source === "subagents.rootOf+resolveName"));
+  }
+  const preset = scoped();
+  preset.ctx.get = (name) => name === "agentPresets" ? { serviceFor: (_agent, key) => key === "subagents" ? subagents : undefined } : undefined;
+  preset.agent.ctx.get = () => undefined;
+  const presetRoot = await buildTrustedContext({ ...preset, exec, downstreamPolicyEnforced: true });
+  assert.equal(presetRoot.serviceSources.subagents, "preset");
+  assert.equal(presetRoot.messageTarget.downstreamIndependentApproval, true);
+  const aborted = await buildTrustedContext({ ...scoped(), exec: { ...exec, signal: AbortSignal.abort() }, downstreamPolicyEnforced: true });
+  assert.equal(aborted.messageTarget.downstreamIndependentApproval, "unknown");
+  const missingDirectory = await buildTrustedContext({ ...scoped({ ...subagents, listDescendants: undefined }), exec, downstreamPolicyEnforced: true });
+  assert.equal(missingDirectory.messageTarget.downstreamIndependentApproval, "unknown");
+  assert.equal(queries, 0);
+  const mismatchedSender = scoped();
+  mismatchedSender.agent.session.id = "root";
+  for (const input of [
+    scoped({ ...subagents, resolveName: () => "target" }),
+    scoped({ ...subagents, rootOf: () => ({ id: "different", session: { id: "root" } }) }),
+    scoped({ ...subagents, rootOf: () => ({ id: "caller", session: { id: "caller" } }), resolveName: () => "caller" }),
+    fixture({ subagents }), // 老宿主未提供 actor 作用域，保留原目录查询。
+    mismatchedSender,
+  ]) {
+    const unknown = await buildTrustedContext({ ...input, exec, downstreamPolicyEnforced: true });
+    assert.equal(unknown.messageVerification.verificationReason, "descendants-query-failed");
+    assert.equal(unknown.messageTarget.membership, "unknown");
+    assert.equal(unknown.hostEnforcement.internalMessage, "unknown");
+  }
+  assert.equal(queries, 5);
+});
+
+test("resident lookup failures stay closed", async () => {
+  const exec = { name: "send_message", arguments: { agent: "target" } };
+  const subagents = { rootOf: () => ({ id: "root" }), resolveName: () => "target" };
   subagents.listDescendants = () => [{ id: "target", kind: "child", mode: "continuable" }];
   const failedResident = await buildTrustedContext({ ...fixture({ subagents, agents: { get() { throw new Error("private-registry-canary"); } } }), exec, downstreamPolicyEnforced: true });
   assert.equal(failedResident.messageVerification.verificationStage, "host-local");
