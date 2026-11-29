@@ -30,23 +30,13 @@
 - 本轮阶段 1 的 LOG-001 与 LOG-002 代码修复已完成，并通过独立只读验收。已提交 `48d6f4b`、`bf6295c`；随后以 `38f0d87` 发布 `1.16.5`，官方包核验通过。当时 profile 仍为旧 `1.16.4`；当前安装情况见页首，新的运行验收仍另行确认。
 - LOG-001 已复核历史显式 `off` 失配在当前插件设置不再生效；不需要修改配置。
 - LOG-002/003 已完成授权的隔离构建与宿主管线验收，未部署现用 profile。
-- 下一步：核对 LOG-004 的实际落盘与统计分母；LOG-005/007 补可归因样本；LOG-009 做 Windows 默认并发验收。
+- 下一步：LOG-004/005 按隔离验收结项；LOG-007 仍缺原始归因证据；LOG-009 待 Windows 三轮并发验收。
 
 ## 待解决
 
-- [ ] **LOG-004 P2 候选、实际、模式、关联和宿主最终动作的证据缺口**
-  - 状态与证据：需调查并补观测。捕获日志新增 748 行全属 1.16.3，28 个 candidate deny 全是 shadow 候选，enforce 实际 deny 为 0。`currentMode` 可从 `audit.permission.sandboxMode` 读到，`hostFinalAction` 字段存在但恒为 `unknown`；窗口所缺的是独立 `requestedMode`、canonical、`roots` 和部分关联字段；现代码已有 `permission.requestedMode`，待核实落盘与其余关联，证据见 [审计报告][审计] §5、§6。
-  - 本轮：按宿主执行 token 精确关联结果，新增 `auditPhase`、canonical 方向、工作区根数量；不落盘原始路径或正文。`tools/result` 不是通用授权证据，`hostFinalAction` 保留 `unknown`；计数不混入结果补记或非 authorize。见 [第二批证据](docs/audits/2026-11-29-todo-followup.md#log-004--007执行结果关联及其边界)。统计回填和时间索引已过滤 `host_result` 并保留历史口径；仍待新构建实际落盘回读。
-  - 验收：任取一条调用能回答候选、实际、模式和宿主结果；非 authorize 有独立分母；新增字段通过脱敏审查。
-
-- [ ] **LOG-005 P2 TRANSPORT 回退失败调查**
-  - 状态与证据：需调查。DeepSeek 回退 25 次中 24 次成功，1 次 `TRANSPORT` 实际 deny（行 53801-02）；所有 fallback 失败都没有被复用。证据见 [审计报告][审计] §3、§4。
-  - 本轮：隔离回归覆盖 `TRANSPORT` 在 SDK、迭代和终止帧的分类；流失败不缓存，恢复后同参重新裁决。现有历史摘要无 stage/status/finish/cause，不能追认是网络、协议或超时；留待新样本补证，保持 fail-closed。
-  - 验收：能复现或稳定归类 `TRANSPORT`；失败仍不写缓存、不复用；不把单次传输失败写成缓存回归。
-
 - [ ] **LOG-007 P2 工具参数与宿主访问错误归因**
   - 状态与证据：需调查。reported-error 新增 3 条、累计 91，新增工具是 edit、read、`pdwsh`。`pdwsh` 是日志中的真实工具名，不按标准名改成 `pwsh`；样本行 63072-73 的 reason 是 `host-tool-access-denied`，实际 action 是 defer 且带 EO error，不是插件 deny。证据见 [审计报告][审计] §5。
-  - 本轮确认宿主可能在插件钩子之前拒绝访问，既有 `host-tool-access-denied` 不能单独区分目录缺项和权限过滤；`tools/result` 也不能证明是宿主授权拒绝。宿主管线 fixture 已区分未注册与宿主钩子前拒绝；历史归因仍需原调用或新的脱敏目录与权限证据，不猜拼写或补契约。
+  - 本轮确认宿主可能在插件钩子之前拒绝访问，既有 `host-tool-access-denied` 不能单独区分目录缺项和权限过滤；`tools/result` 也不能证明是宿主授权拒绝。宿主管线 fixture 已区分未注册与宿主钩子前拒绝；当前保留遥测与日志没有原窗口。历史归因需原调用或有来源的脱敏目录与权限证据，不猜拼写或补契约。
   - 验收：样本能归因到具体工具和宿主动作；未知工具与权限拒绝各有 fixture；不凭字段结构直接定性为拼写错。
 
 - [ ] **LOG-009 P2 Windows 并发测试临时目录清理稳定性**
@@ -59,20 +49,22 @@
 - [x] **LOG-001 回退档位预检与历史配置失配**：预检的允许、拒绝和缺省行为有隔离回归；现用插件配置为沿用会话模型，保留的指定档位为 `low`，不再启用历史显式 `off` 失配组合。固定窗口 3 次回退完成，无不支持档位错误；未把这 3 次当 Codex 路由验证。见 [运行窗口回查](docs/audits/2026-11-29-todo-followup.md#现用-web-构建回查log-001--002--003)。
 - [x] **LOG-002 非扩大请求与真正越级分开（隔离验收）**：分类回归通过；已安装包接入 DSH 实际管线后，更窄请求独立报无效参数，越级在 `never` 下拒绝、在 `ask` 下模拟拒绝，均不调度工具体。见 [宿主管线复验](docs/audits/2026-11-29-todo-followup.md#宿主管线复验)。
 - [x] **LOG-003 目标构建核对与隔离 canary**：现用审计版本与磁盘一致；`94b8e26` 包在隔离 Web 加载，已停止实例；该包通过宿主管线的只读对照，两组无新增 deny/ask。现用 profile 未更新，不代表真实审批或生产部署验收。见 [宿主管线复验](docs/audits/2026-11-29-todo-followup.md#宿主管线复验)。
-- [x] **WEB-001 P1 设置页保存竞态**：以最后一次成功的服务端回包作为写入基线。正反回拨、配置与决策点失败重试通过自动回归；隔离 Web 实测 `PUT true`、`PUT false` 均 200，独立 `GET /status` 回读 `false`。
-- [x] **WEB-002 P1 设置页加载优化的真实浏览器验收**：隔离 DSH Web 用相同模板和测试数据各跑 5 次冷开/热开；初始插件请求从 4 到 3，冷开外壳与热开控件就绪更快，冷开控件就绪未测出提升；窄屏、折叠、手动获取、宿主主题标记和统计页通过。见 [实测记录](docs/engineering/2026-11-29-settings-loading.md#第二阶段隔离-web-验收与上游落地)。未安装到现用 profile。
+- [x] **LOG-004 裁决与宿主结果关联（隔离落盘验收）**：实际 writer 落盘回读确认两个插件裁决、两个匹配的宿主结果；模式/关联字段脱敏，统计不重复、不混非 authorize。宿主没有通用最终授权证据，保留 `unknown`，不以执行结局代替授权。见 [落盘回读](docs/audits/2026-11-29-todo-followup.md#宿主管线复验)。
+- [x] **LOG-005 TRANSPORT 稳定归类与失败不缓存**：隔离回归覆盖 SDK、流迭代、终止帧；失败不放行、不缓存，恢复后同参重新裁决。保留日志中已找不到事故窗口，无法判断历史样本具体是网络、协议还是超时。见 [调查记录](docs/audits/2026-11-29-todo-followup.md#log-005-与下一批)。
 - [x] **LOG-006 内部消息 root 目标被无关目录失败影响（仓库验收）**：`rootOf`、`resolveName` 与双方 Agent/Session ID 严格一致且非自指，并且服务来自 actor 作用域时，仅根目标跳过目录。不改变下游独立审批证明，非根、legacy 和身份不全保留原检查。原窗口的 128 条 observe 候选不是拦截，单条查询错误不能追认为 root。见 [本轮复核](docs/audits/2026-11-29-todo-followup.md)。
 - [x] **LOG-008 缓存正向验证（隔离 fixture）**：同会话同参 119,999 ms、120,000 ms 命中，120,001 ms 重新裁决；命中保留原裁决来源、延迟不重复记账，失败不缓存。未作线上命中率推断。见 [本轮复核](docs/audits/2026-11-29-todo-followup.md)。
 
 - 纪律补齐：[AGENTS.md](AGENTS.md) 加入目标与 todo、现场证据、never 不填提权参数、失败止损、脏文件保护、独立只读验收、推送/发布/安装授权、usage 真实性；[docs/releasing.md](docs/releasing.md) 与 [docs/local-dev-link.md](docs/local-dev-link.md) 去掉无条件提权提示和危险还原指引。
+- [x] **WEB-001 P1 设置页保存竞态**：以最后一次成功的服务端回包作为写入基线。正反回拨、配置与决策点失败重试通过自动回归；隔离 Web 实测 `PUT true`、`PUT false` 均 200，独立 `GET /status` 回读 `false`。
+- [x] **WEB-002 P1 设置页加载优化的真实浏览器验收**：隔离 DSH Web 用相同模板和测试数据各跑 5 次冷开/热开；初始插件请求从 4 到 3，冷开外壳与热开控件就绪更快，冷开控件就绪未测出提升；窄屏、折叠、手动获取、宿主主题标记和统计页通过。见 [实测记录](docs/engineering/2026-11-29-settings-loading.md#第二阶段隔离-web-验收与上游落地)。未安装到现用 profile。
 - 审计刷新：固定 telemetry `11:47:17.406Z` 与捕获日志 `11:47:38.057Z` 两个截止，记录完整窗口、715 增量、fallback、通信、reported-error 和样本边界，见 [审计报告][审计]。
 - 历史待办登记：当时 LOG-001 至 LOG-009 全部未解决，均带优先级、脱敏证据和验收条件。
 - 阶段 1 修复与发布：LOG-001、LOG-002 代码修复通过独立只读验收，随 `1.16.5`（源提交 `38f0d87`）发布，官方 tarball、exact/latest 和 lib 字节一致性核验通过。
-
-以页首的发布/安装回查及「待解决」条目为准。先做 LOG-004：确认现用 DSH 宿主事件里有哪些可靠的调度或审批结局，不能把 `reported-success` 当 `allow`，也不为填满字段而猜测。之后 LOG-007 复用同一证据链。运行环境改动与 Windows 验收按各项约束另行确认。
 
 ## 下次接手
 
 [审计]: docs/audits/2026-11-17-post-release-log-audit.md
 [回退实现]: lib/guard/fallback.js
+以页首回查和「待解决」条目为准。先复验 Windows 默认并发，再确认 LOG-007 是否有留存的宿主事件证据；缺失时保留未知，不把执行报错或插件转交当成最终授权。
+
 [工程方案]: docs/engineering/2026-11-17-audit-remediation-plan.md

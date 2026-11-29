@@ -55,7 +55,9 @@ LOG-009：探测 [测试 fixture](../../test/engine.test.js) 的清理改为有�
 - 更窄权限返回 `DECISION_ENGINE_INVALID_PERMISSION_REQUEST`，真正扩大在 `never` 下返回 `DECISION_ENGINE_APPROVAL_DISABLED`；两者都不到审批后端或工具体。`ask` 只进入模拟审批，拒绝后不调度，审计记录审批结果 `rejected`。
 - 未注册工具返回 `UNKNOWN_TOOL`；注入的宿主钩子前拒绝不产生插件裁决。该对照不追认历史 `pdwsh`，也不声称验证了真实权限过滤器。
 
-与隔离 Web 加载/状态回读及固定运行窗口合并，满足 LOG-002/003 的隔离验收口径，不代表修改现用 profile 或验收真人审批、真实模型和生产部署。LOG-004 的统计回填与时间索引现在排除 `host_result`，独立保留历史格式和非 authorize 点位；生产落盘仍待取证。直接在 Node 中导入隔离包完整入口尝试持久化验证时，临时包目录的 resolver 缺宿主注入的 `@deepseek-ai/schemastery`，停在 import，未交换工具或生成审计数据。这不抹掉上一轮 Web 宿主已成功加载该包的证据。
+与隔离 Web 加载/状态回读及固定运行窗口合并，满足 LOG-002/003 的隔离验收口径，不代表修改现用 profile 或验收真人审批、真实模型和生产部署。LOG-004 的统计回填与时间索引现在排除 `host_result`，独立保留历史格式和非 authorize 点位；此前直接在 Node 中导入隔离包完整入口缺宿主注入的 `@deepseek-ai/schemastery`。后续把[落盘验证](../../test/guard-audit-persistence.test.js)纳入仓库测试：隔离子进程从仓库依赖加载真实 `apply()`，让实际遥测 writer 落盘，父进程等待子进程退出后回读。两次虚构调用共四条记录，分别核对 `baseAction`、插件实际动作、当前/请求模式、共享 `auditId`、宿主结果和工作区根计数；路径、正文和结果中的标记均不在落盘内容，统计回填只得到两次裁决。未实际执行工具或调用模型；现用 profile 未验证新字段上线。
+
+以原窗口只读复核当前保留的数据：现有 `telemetry.jsonl` 的原始窗口没有可关联行，新目录没有 11-17 日期分片，旧日志目录也不存在。LOG-005 以稳定分阶段归类与不缓存验收结项，不追认已不可见的事故原因；LOG-007 仍缺历史工具目录、宿主拒绝或原事件证据，不用现版 fixture 倒推历史。
 
 ### Windows 并发验收进展
 
