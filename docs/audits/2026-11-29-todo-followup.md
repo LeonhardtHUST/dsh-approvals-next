@@ -17,10 +17,18 @@
 
 [新增 listener fixture](../../test/guard-cache-log008.test.js)在同会话同参用虚构工具和可控时钟跑真实 guard listener：首次使用回退模型，119,999 ms 和 120,000 ms 重复触发命中（主/回退模型调用计数不增加），120,001 ms 重新裁决。来源仍为 `fallback_model`，审计延迟从新裁决 11 ms 变为命中 `null`，不重复统计旧耗时；命中不延长 TTL。既有 [memo 测试](../../test/guard-memo.test.js)覆盖回退失败、无效响应、模型不可用、超时和取消不复用。只验证隔离 fixtures，不用现场零命中反推线上回归。
 
+## LOG-004 / 007：执行结果关联及其边界
+
+安装版 DSH `0.2.2-rc.5` 的工具管线在创建执行对象时铸造 token，结果观察者收到该执行身份和结果。`tools/result` 的 `isError` 仅表示工具报告的结局。审批的 `asked` 与 `decided` 另由宿主按请求 ID 写入会话；允许一次不等于实际调度成功。宿主在某些已知工具访问拒绝时还会在 `tools/pre-execute` 之前终止，此类执行没有本插件待关联审计，不能凭 `tools/result` 补造插件裁决。
+
+[监听器](../../lib/guard/listener.js)由会话/调用字符串键改为执行 token（无 token 的旧宿主只认同一对象），再核对会话、调用和工具。重复结果只关联一次，缺会话不合并结果但会清理匹配的 review 状态。[新字段](../../lib/guard/audit.js) `auditPhase` 区分两种记录：`plugin_decision` 计插件裁决，`host_result` 是其结果补记，不能再计一个调用；两条共享随机的 `auditId`，即使宿主调用 ID 重复也能正确关联。另记 `effect.canonical` 的已知方向、`effect.workspaceRootCount`；不新增路径、命令、结果正文或执行 token。`hostFinalAction` 仍无完整可信来源，保持 `unknown`；非 authorize 不纳入这个分母。消费者应兼容没有 `auditPhase` 的历史记录。
+
+LOG-007 历史 `pdwsh` 未见原工具注册或调用现场，不能改拼写、定性为未知工具或据此新增契约。原记录的 defer、EO error 与 `host-tool-access-denied` 只说明插件转交及查询未取得可执行定义，不能证明宿主最终因何拒绝。需要明确区分目录不存在、目录查询失败与权限过滤，以及是否在插件前终止；本轮未重放历史现场。
+
 ## LOG-005 与下一批
 
-[原审计](2026-11-17-post-release-log-audit.md)只保存一次 `TRANSPORT` 及实际 deny，没有 stage/status/finish/root cause，无法追认网络、协议或超时。定向测试 54 项通过，能区分宿主 SDK/流阶段与插件本地 deadline/解析/协议失败；未复现该历史样本，也未新增同名 mock 覆盖。保留待办与 fail-closed。
+[原审计](2026-11-17-post-release-log-audit.md)只保存一次 `TRANSPORT` 及实际 deny，没有 stage/status/finish/root cause，无法追认网络、协议或超时。首批定向测试 54 项通过；第二批补了 SDK、流迭代和终止帧传入 `TRANSPORT` 的回归，并验证流失败不缓存、同参恢复后重新请求。只证明当前代码的稳定分类，不等于复现历史事故。保留 fail-closed。
 
-下一步先做 LOG-004：当前 [审计构造器](../../lib/guard/audit.js)已写出 `permission.requestedMode`，但 [监听器](../../lib/guard/listener.js)结果侧只传审批结果和工具结果，没有 `hostFinalAction` 的可信生产者；必须先核对宿主事件契约，不能把执行报错、审批允许或插件 defer 合成一次宿主裁决。LOG-007 可复用关联链。LOG-009 需要 Windows 并发测试，运行配置、部署及重启另行授权。
+LOG-009：探测 [测试 fixture](../../test/engine.test.js) 的清理改为有限异步重试、不吞错，Linux 定向 56/56。Windows Node 可运行，但解析当前工作树的 peer 依赖时返回 `permission denied`，没有运行 Windows 全量检查，不能确认历史 `EPERM` 已消失。部署、新配置和运行验收仍按对应待办另行确认。
 
-验证：最终定向用例 68/68，全量 `vp run verify` 1523/1523、接线和空白检查通过。未读取生产日志、凭据或回退配置，未改现用 profile，未执行真实高风险调用。
+验证：首批定向 68/68、全量 1523/1523；第二批定向 55/55、最终 `vp run verify` 1526/1526，接线和空白检查通过。未读取生产日志、凭据或回退配置，未改现用 profile，未执行真实高风险调用。

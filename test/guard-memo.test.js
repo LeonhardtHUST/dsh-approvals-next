@@ -23,6 +23,7 @@ function memoryMemoFixture(options = {}) {
     llm: { async *stream() {
       requests.fallback += 1;
       if (state.fallback === "throw") throw Object.assign(new Error("fixture transport error"), { code: "ECONNRESET" });
+      if (state.fallback === "transport") throw Object.assign(new Error("fixture transport error"), { code: "TRANSPORT" });
       if (state.fallback === "timeout") await new Promise(() => {});
       if (state.fallback === "cancel") { controller.abort(); await new Promise(() => {}); }
       yield { type: "text-delta", text: state.fallback === "invalid" ? "{}" : JSON.stringify({ action: state.fallback }) };
@@ -69,7 +70,7 @@ function memoryMemoFixture(options = {}) {
   };
 }
 
-for (const failure of ["throw", "invalid", "unavailable"]) {
+for (const failure of ["throw", "transport", "invalid", "unavailable"]) {
   test(`fallback ${failure} denies once but reevaluates after recovery`, async () => {
     const fixture = memoryMemoFixture({ fallback: failure });
     const first = await fixture.run();
@@ -78,8 +79,8 @@ for (const failure of ["throw", "invalid", "unavailable"]) {
     assert.equal(fixture.records[0].reused, false);
     const failureInfo = fixture.records[0].fallback.failure;
     assert.deepEqual(failureInfo, {
-      stage: failure === "throw" ? "stream" : failure === "invalid" ? "schema" : "selection",
-      code: failure === "throw" ? "UNKNOWN" : failure === "invalid" ? "INVALID_SCHEMA" : "MODEL_UNAVAILABLE",
+      stage: failure === "throw" || failure === "transport" ? "stream" : failure === "invalid" ? "schema" : "selection",
+      code: { throw: "UNKNOWN", transport: "TRANSPORT", invalid: "INVALID_SCHEMA", unavailable: "MODEL_UNAVAILABLE" }[failure],
       httpStatus: null,
       finishReason: null,
     });

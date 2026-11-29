@@ -23,7 +23,7 @@ import { mountToolPoints, isRetrievalTool, retrievalQuery, DEFAULT_RETRIEVAL_TOO
 import { mountAgentPoints } from "../lib/adapters/agent.js";
 import { mountCotTranslatePoint } from "../lib/adapters/translate.js";
 import { mkdtemp, rm, readFile } from "node:fs/promises";
-import { mkdtempSync, rmSync, mkdirSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, posix } from "node:path";
 
@@ -1184,6 +1184,11 @@ test("韧性：试探失败按指数退避延长冷却，并重新封锁试探�
   }
 });
 
+// 只清理 probe 独占的 mkdtemp 目录。异步重试给后台写盘留出时间，耗尽仍报错。
+function removeProbeHome(home) {
+  return rm(home, { recursive: true, force: true, maxRetries: 6, retryDelay: 20 });
+}
+
 test("测试按钮：走注入的 fetchFn、网络错误重试一次，并给出「失败原因 / 建议」", async (t) => {
   const mod = await loadIndexModule(t);
   if (mod === undefined) return;
@@ -1242,7 +1247,7 @@ test("测试按钮：走注入的 fetchFn、网络错误重试一次，并给出
     else process.env.DSH_HOME = originalHome;
     if (originalKey === undefined) delete process.env.BAMBOO_API_KEY;
     else process.env.BAMBOO_API_KEY = originalKey;
-    rmSync(home, { recursive: true, force: true });
+    await removeProbeHome(home);
   }
 });
 
@@ -1300,10 +1305,28 @@ async function probeSetup(mod, { decisionFetch, before, llm, configText } = {}) 
     plugin() {},
     effect() {},
   };
+  async function restore() {
+    globalThis.fetch = originalFetch;
+    if (originalHome === undefined) delete process.env.DSH_HOME;
+    else process.env.DSH_HOME = originalHome;
+    if (originalKey === undefined) delete process.env.BAMBOO_API_KEY;
+    else process.env.BAMBOO_API_KEY = originalKey;
+    await removeProbeHome(home);
+  }
   mod.apply(ctx, {});
   // before 拿到已注册的守卫监听器：要制造真实状态（如冷却）就得走真路径。
   if (typeof before === "function") {
-    await before({ listener: (hooks.get("tools/pre-execute") ?? [])[0] });
+    try {
+      await before({ listener: (hooks.get("tools/pre-execute") ?? [])[0] });
+    } catch (error) {
+      // setup 尚未返回，调用方无法清理。
+      try {
+        await restore();
+      } catch (cleanupError) {
+        throw new AggregateError([error, cleanupError], "probe before 和清理均失败");
+      }
+      throw error;
+    }
   }
   return {
     calls,
@@ -1316,33 +1339,7 @@ async function probeSetup(mod, { decisionFetch, before, llm, configText } = {}) 
       });
       return res.json();
     },
-    restore() {
-      globalThis.fetch = originalFetch;
-      if (originalHome === undefined) delete process.env.DSH_HOME;
-      else process.env.DSH_HOME = originalHome;
-      if (originalKey === undefined) delete process.env.BAMBOO_API_KEY;
-      else process.env.BAMBOO_API_KEY = originalKey;
-      // 清理要容忍「后台旁路还在写」：`apply()` 里有若干 `void` 的写盘任务
-      // （决策明细、统计），它们可能在本用例结束时刚好打开着文件——Windows
-      // 上 rmSync 会因此抛 EPERM/ENOTEMPTY。这与 decisions-route.test.js 的
-      // `cleanupDir()` 是同一个已知竞态；重试几次即可，其它错误仍然抛出。
-      for (let attempt = 0; attempt < 6; attempt += 1) {
-        try {
-          rmSync(home, { recursive: true, force: true });
-          return;
-        } catch (error) {
-          const code = error?.code;
-          if (code === "ENOENT") return;
-          if (code !== "ENOTEMPTY" && code !== "EBUSY" && code !== "EPERM") throw error;
-          Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
-        }
-      }
-      try {
-        rmSync(home, { recursive: true, force: true });
-      } catch {
-        /* 清理失败不影响用例结论 */
-      }
-    },
+    restore,
   };
 }
 
@@ -1362,7 +1359,7 @@ test("测试按钮：超时也重试一次，第二发成功即报告成功（�
     assert.match(data.text, /HTTP 200/, "成功时应保留既有的状态行结构");
     assert.doesNotMatch(data.text, /失败原因:/, "成功时不该出现失败说明");
   } finally {
-    env.restore();
+    await env.restore();
   }
 });
 
@@ -1422,7 +1419,7 @@ test("测试按钮：冷却中仍然照常发请求，但明确写出「本次�
     );
     assert.match(data.text, /HTTP 200/, "冷却中也要照常发请求（用户点测试就是想验证端点）");
   } finally {
-    env.restore();
+    await env.restore();
   }
 });
 
@@ -1435,7 +1432,7 @@ test("测试按钮：不在冷却中时不该出现试探提示（反证上一�
     assert.doesNotMatch(data.text, /本次为试探请求/, `不在冷却中时不该出现试探提示：${data.text}`);
     assert.match(data.text, /HTTP 200/);
   } finally {
-    env.restore();
+    await env.restore();
   }
 });
 
@@ -1476,7 +1473,7 @@ test("连通性测试同时探测回退语言模型（model 策略），并返�
     assert.equal(llmCalls[0].maxTokens, 16, "只发最小请求，控制成本");
     assert.equal(llmCalls[0].purpose, "decision-engine-connectivity");
   } finally {
-    env.restore();
+    await env.restore();
   }
 });
 
@@ -1501,7 +1498,7 @@ test("回退语言模型失败会让整体测试结果为红，并给出原因",
     assert.match(fallback.summary, /请求失败/);
     assert.match(fallback.summary, /401 invalid api key/);
   } finally {
-    env.restore();
+    await env.restore();
   }
 });
 
@@ -1520,7 +1517,7 @@ test("session 策略不测回退模型：标记跳过，但不把整体算失败
     assert.equal(fallback.skipped, true);
     assert.match(fallback.summary, /session/);
   } finally {
-    env.restore();
+    await env.restore();
   }
 });
 

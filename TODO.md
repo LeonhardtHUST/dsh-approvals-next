@@ -51,32 +51,32 @@
 
 - [ ] **LOG-004 P2 候选、实际、模式、关联和宿主最终动作的证据缺口**
   - 状态与证据：需调查并补观测。捕获日志新增 748 行全属 1.16.3，28 个 candidate deny 全是 shadow 候选，enforce 实际 deny 为 0。`currentMode` 可从 `audit.permission.sandboxMode` 读到，`hostFinalAction` 字段存在但恒为 `unknown`；窗口所缺的是独立 `requestedMode`、canonical、`roots` 和部分关联字段；现代码已有 `permission.requestedMode`，待核实落盘与其余关联，证据见 [审计报告][审计] §5、§6。
-  - 下一步：验证现有 `requestedMode` 及其余分类与关联证据，保留未知，不落盘原始路径；解释 `hostFinalAction` 恒为 `unknown` 的原因，非 authorize 记录单独建模，不混入调用分母；不记录原始路径或正文。
+  - 本轮：按宿主执行 token 精确关联结果，新增 `auditPhase`、canonical 方向、工作区根数量；不落盘原始路径或正文。`tools/result` 不是通用授权证据，`hostFinalAction` 保留 `unknown`；计数不混入结果补记或非 authorize。见 [第二批证据](docs/audits/2026-11-29-todo-followup.md#log-004--007执行结果关联及其边界)。下一步核对实际运行窗口和消费者口径。
   - 验收：任取一条调用能回答候选、实际、模式和宿主结果；非 authorize 有独立分母；新增字段通过脱敏审查。
 
 - [ ] **LOG-005 P2 TRANSPORT 回退失败调查**
   - 状态与证据：需调查。DeepSeek 回退 25 次中 24 次成功，1 次 `TRANSPORT` 实际 deny（行 53801-02）；所有 fallback 失败都没有被复用。证据见 [审计报告][审计] §3、§4。
-  - 下一步：现有历史摘要无 stage/status/finish/cause，不能追认是网络、协议或超时。本轮离线回归支持按阶段分类；如遇新样本，记录可信的固定分类字段。保持 fail-closed，不放宽失败路径。
+  - 本轮：隔离回归覆盖 `TRANSPORT` 在 SDK、迭代和终止帧的分类；流失败不缓存，恢复后同参重新裁决。现有历史摘要无 stage/status/finish/cause，不能追认是网络、协议或超时；留待新样本补证，保持 fail-closed。
   - 验收：能复现或稳定归类 `TRANSPORT`；失败仍不写缓存、不复用；不把单次传输失败写成缓存回归。
 
 - [ ] **LOG-007 P2 工具参数与宿主访问错误归因**
   - 状态与证据：需调查。reported-error 新增 3 条、累计 91，新增工具是 edit、read、`pdwsh`。`pdwsh` 是日志中的真实工具名，不按标准名改成 `pwsh`；样本行 63072-73 的 reason 是 `host-tool-access-denied`，实际 action 是 defer 且带 EO error，不是插件 deny。证据见 [审计报告][审计] §5。
-  - 下一步：找到原调用和实际工具目录，区分未知工具与宿主权限拒绝，再决定补契约还是修提示。91 条 reported-error 不等于 91 次拦截。
+  - 本轮确认宿主可能在插件钩子之前拒绝访问，既有 `host-tool-access-denied` 不能单独区分目录缺项和权限过滤；`tools/result` 也不能证明是宿主授权拒绝。下一步需原调用或新的脱敏目录与管线证据；不为这条历史记录猜拼写或补契约。
   - 验收：样本能归因到具体工具和宿主动作；未知工具与权限拒绝各有 fixture；不凭字段结构直接定性为拼写错。
 
 - [ ] **LOG-009 P2 Windows 并发测试临时目录清理稳定性**
   - 状态与证据：待调查。默认并发全量测试 1/1366 失败，为 Windows 临时目录清理 `EPERM`；串行 1366/1366 通过。`engine.test.js` 的旧 baseline 已出现同类 `EPERM`，因此不归为 P1 回归。
-  - 下一步：调查测试临时目录清理的竞争，建议隔离 cleanup 或加有限重试；只动测试可靠性，不改业务逻辑。
+  - 本轮：探测测试的独占临时目录改为可等待的有限异步重试，不吞掉最终失败。Linux 定向 56/56；Windows Node 可运行，但当前工作树宿主 peer 依赖读取返回 `permission denied`，未启动 Windows 全量测试。后续在有可用依赖的独立 Windows 环境验收。
   - 验收：Windows 上默认并发连续跑 3 轮无 `EPERM`，或明确隔离 cleanup/重试；不与 P1 回归混在一起。
 
 ## 本轮已完成
 
-- [x] **WEB-001 P1 设置页保存竞态**：以最后一次成功的服务端回包作为写入基线。正反回拨、配置与决策点失败重试通过自动回归；隔离 Web 实测 `PUT true`、`PUT false` 均 200，独立 `GET /status` 回读 `false`。
-- [x] **WEB-002 P1 设置页加载优化的真实浏览器验收**：隔离 DSH Web 用相同模板和测试数据各跑 5 次冷开/热开；初始插件请求从 4 到 3，冷开外壳与热开控件就绪更快，冷开控件就绪未测出提升；窄屏、折叠、手动获取、宿主主题标记和统计页通过。见 [实测记录](docs/engineering/2026-11-29-settings-loading.md#第二阶段隔离-web-验收与上游落地)。未安装到现用 profile。
 - [x] **LOG-006 内部消息 root 目标被无关目录失败影响（仓库验收）**：`rootOf`、`resolveName` 与双方 Agent/Session ID 严格一致且非自指，并且服务来自 actor 作用域时，仅根目标跳过目录。不改变下游独立审批证明，非根、legacy 和身份不全保留原检查。原窗口的 128 条 observe 候选不是拦截，单条查询错误不能追认为 root。见 [本轮复核](docs/audits/2026-11-29-todo-followup.md)。
 - [x] **LOG-008 缓存正向验证（隔离 fixture）**：同会话同参 119,999 ms、120,000 ms 命中，120,001 ms 重新裁决；命中保留原裁决来源、延迟不重复记账，失败不缓存。未作线上命中率推断。见 [本轮复核](docs/audits/2026-11-29-todo-followup.md)。
 
 - 纪律补齐：[AGENTS.md](AGENTS.md) 加入目标与 todo、现场证据、never 不填提权参数、失败止损、脏文件保护、独立只读验收、推送/发布/安装授权、usage 真实性；[docs/releasing.md](docs/releasing.md) 与 [docs/local-dev-link.md](docs/local-dev-link.md) 去掉无条件提权提示和危险还原指引。
+- [x] **WEB-001 P1 设置页保存竞态**：以最后一次成功的服务端回包作为写入基线。正反回拨、配置与决策点失败重试通过自动回归；隔离 Web 实测 `PUT true`、`PUT false` 均 200，独立 `GET /status` 回读 `false`。
+- [x] **WEB-002 P1 设置页加载优化的真实浏览器验收**：隔离 DSH Web 用相同模板和测试数据各跑 5 次冷开/热开；初始插件请求从 4 到 3，冷开外壳与热开控件就绪更快，冷开控件就绪未测出提升；窄屏、折叠、手动获取、宿主主题标记和统计页通过。见 [实测记录](docs/engineering/2026-11-29-settings-loading.md#第二阶段隔离-web-验收与上游落地)。未安装到现用 profile。
 - 审计刷新：固定 telemetry `11:47:17.406Z` 与捕获日志 `11:47:38.057Z` 两个截止，记录完整窗口、715 增量、fallback、通信、reported-error 和样本边界，见 [审计报告][审计]。
 - 历史待办登记：当时 LOG-001 至 LOG-009 全部未解决，均带优先级、脱敏证据和验收条件。
 - 阶段 1 修复与发布：LOG-001、LOG-002 代码修复通过独立只读验收，随 `1.16.5`（源提交 `38f0d87`）发布，官方 tarball、exact/latest 和 lib 字节一致性核验通过。

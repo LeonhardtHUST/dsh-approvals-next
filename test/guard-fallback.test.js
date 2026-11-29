@@ -59,12 +59,12 @@ test("模型目录只返回显示元数据并按需发现reasoning effort", asyn
 test("fallback保留终端error和aborted的白名单分类且不返回秘密", async () => {
   const canary = "private-canary-https://secret.invalid/?token=fixture";
   for (const kind of ["error", "aborted"]) {
-    for (const code of ["QUOTA", "AUTH", "RATE_LIMIT", "UNKNOWN", canary]) {
+    for (const code of ["QUOTA", "AUTH", "RATE_LIMIT", "TRANSPORT", "UNKNOWN", canary]) {
       const llm = { async *stream() {
         yield { type: "text-delta", text: '{"action":"allow"}' };
         yield { type: "finish", reason: { kind, failure: { code, status: 429, message: canary, body: canary, rawHeaders: canary, url: canary } } };
       } };
-      const result = await reviewWithFallback({ ...base, llm });
+      const result = await reviewWithFallback({ ...base, config: { ...base.config, timeoutMs: 1000 }, llm });
       assert.equal(result.kind, "deny");
       assert.equal(result.reason, "fallback-review-failed");
       assert.deepEqual(result.failure, { stage: "finish", code: code === canary ? "UNKNOWN" : code, httpStatus: 429, finishReason: kind });
@@ -76,10 +76,11 @@ test("fallback保留终端error和aborted的白名单分类且不返回秘密", 
 test("fallback SDK和迭代异常只保留固定分类及可信status", async () => {
   const canary = "private-sdk-canary";
   for (const stage of ["sdk", "stream"]) {
-    for (const code of ["QUOTA", "AUTH", "RATE_LIMIT", canary]) {
+    for (const code of ["QUOTA", "AUTH", "RATE_LIMIT", "TRANSPORT", canary]) {
       const error = Object.assign(new Error(canary), { code, failure: { code, status: 401, message: canary, headers: canary } });
       const llm = stage === "sdk" ? { stream() { throw error; } } : { async *stream() { throw error; } };
-      const result = await reviewWithFallback({ ...base, llm });
+      // 测 SDK 分类而不是浅超时；避免并发 CI 的事件循环等待改变用例分支。
+      const result = await reviewWithFallback({ ...base, config: { ...base.config, timeoutMs: 1000 }, llm });
       assert.equal(result.kind, "deny");
       assert.equal(result.reason, "fallback-review-failed");
       assert.deepEqual(result.failure, { stage, code: code === canary ? "UNKNOWN" : code, httpStatus: 401, finishReason: null });

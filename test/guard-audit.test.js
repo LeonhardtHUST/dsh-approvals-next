@@ -75,6 +75,18 @@ test("audit shell summary is family-only and privacy-safe", () => {
   assert.equal(createGuardAudit({ effect: { kind: "unknown" } }).permission.requestedMode, "unknown");
 });
 
+test("audit records scope evidence without disclosing paths", () => {
+  const audit = createGuardAudit({
+    context: { workspaceRoots: ["/private/top", "/private/extra"] },
+    effect: { canonical: "outside", target: "/private/target" },
+  });
+  assert.equal(audit.effect.canonical, "outside");
+  assert.equal(audit.effect.workspaceRootCount, 2);
+  assert.doesNotMatch(JSON.stringify(audit), /\/private\//);
+  assert.equal(createGuardAudit({ effect: { canonical: "/private/target" } }).effect.canonical, "unknown");
+  assert.equal(createGuardAudit({ context: { workspaceRoots: [] } }).effect.workspaceRootCount, "unknown");
+});
+
 test("message verification summary has a fixed privacy-safe schema", () => {
   const context = { messageVerification: {
     senderId: "raw-sender-canary", rootId: "raw-root-canary", targetId: "raw-target-canary",
@@ -129,7 +141,19 @@ test("listener audit and detail scores share one message verification summary", 
   assert.equal(records[0].audit.messageVerification.verificationReason, "verified");
   assert.doesNotMatch(JSON.stringify(records[0].audit.messageVerification), /canary/);
   assert.doesNotMatch(JSON.stringify(details[0].scores), /canary/);
-  hooks.get("tools/result")(exec, { isError: false });
+  const report = hooks.get("tools/result");
+  assert.equal(records[0].audit.auditPhase, "plugin_decision");
+  report({ ...exec, token: Symbol("other-execution") }, { isError: true });
+  report({ ...exec, name: "other-tool" }, { isError: true });
+  report({ ...exec, agent: { session: { id: "other-session" } } }, { isError: true });
+  assert.equal(records.length, 1, "unrelated results must neither join nor consume the pending record");
+  report(exec, { isError: false, value: "private-result-canary" });
+  report(exec, { isError: true });
+  assert.equal(records.length, 2, "only the first matched result is recorded");
+  assert.equal(records[1].audit.auditPhase, "host_result");
+  assert.equal(records[1].audit.effectOutcome, "reported-success");
+  assert.equal(records[1].audit.hostFinalAction, "unknown");
+  assert.doesNotMatch(JSON.stringify(records[1].audit), /private-result-canary/);
   assert.equal(records[1].audit.messageVerification, records[0].audit.messageVerification);
   services.subagents.listDescendants = () => { throw new Error("private-query-error-canary"); };
   const failed = await hooks.get("tools/pre-execute")({ ...exec, token: Symbol("failed-fixture"), callId: "failed-fixture-call" }, () => assert.fail("failed membership query cannot delegate"));
@@ -139,6 +163,49 @@ test("listener audit and detail scores share one message verification summary", 
   assert.equal(records[2].audit.messageVerification.downstreamIndependentApproval, "unknown");
   assert.doesNotMatch(JSON.stringify(records[2].audit), /canary/);
   assert.doesNotMatch(JSON.stringify(details[1].scores), /canary/);
+});
+
+test("host results correlate by execution token or exact legacy object, not recycled call id", async () => {
+  const records = [];
+  const hooks = new Map();
+  let guard;
+  mountGuard({
+    get: (name) => name === "tools" ? { guard(fn) { guard = fn; } } : undefined,
+    on: (name, fn) => hooks.set(name, fn),
+  }, {
+    getConfig: () => ({ enabled: true, guardPolicyMode: "enforce" }), reloadOwnConfig: async () => {},
+    effectivePointModes: () => ({ authorize: "enforce" }), client: {},
+    logDecision: async ({ audit }) => records.push(audit), recordGuardDetail() {},
+  });
+  const before = hooks.get("tools/pre-execute");
+  const report = hooks.get("tools/result");
+  const agent = { session: { id: "fixture-session", snapshotEvents: () => [] } };
+  const exec = { agent, name: "read", callId: "recycled", arguments: { file_path: "/fixture/first" }, token: Symbol() };
+  const second = { ...exec, token: Symbol(), arguments: { file_path: "/fixture/second" } };
+  const next = () => ({ kind: "allow" });
+  await before(exec, next);
+  await before(second, next);
+  report({ ...exec, callId: "wrong" }, { isError: false });
+  report({ ...second }, { isError: true });
+  report(exec, { isError: false });
+  assert.notEqual(records[0].auditId, records[1].auditId);
+  assert.deepEqual(records.slice(2).map((item) => [item.auditId, item.args_summary.sha256, item.effectOutcome]), [
+    [records[1].auditId, records[1].args_summary.sha256, "reported-error"],
+    [records[0].auditId, records[0].args_summary.sha256, "reported-success"],
+  ]);
+  const legacy = { ...exec, token: undefined };
+  await before(legacy, next);
+  report({ ...legacy }, { isError: true });
+  assert.equal(records.length, 5);
+  report(legacy, { isError: false });
+  assert.equal(records.length, 6);
+  assert.equal(records[5].auditPhase, "host_result");
+
+  const agentless = { name: "write", callId: "agentless", arguments: { file_path: "/fixture/unused" }, token: Symbol() };
+  await before(agentless, next);
+  report(agentless, { isError: true });
+  assert.equal(records.length, 7, "without a session there is no auditable host-result join");
+  assert.equal(guard(agentless).info.code, "DECISION_ENGINE_MISSING_REVIEW", "result released mandatory state");
 });
 
 test("plugin defer does not mean host executed or approved", () => {
