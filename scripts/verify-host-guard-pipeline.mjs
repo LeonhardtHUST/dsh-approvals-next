@@ -2,7 +2,9 @@
 // Usage: node scripts/verify-host-guard-pipeline.mjs <host-pipeline.js> [guard-listener.js]
 // No real tool bodies, file IO, model calls, or human approval requests are dispatched.
 import assert from "node:assert/strict";
+import { createRequire } from "node:module";
 import { resolve } from "node:path";
+import { setImmediate } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 
 const [pipelinePath, listenerPath] = process.argv.slice(2);
@@ -121,4 +123,37 @@ assert.equal(missing.isError, true);
 assert.equal(missing.error.info.code, "UNKNOWN_TOOL");
 assert.deepEqual(unknown.dispatched, []);
 
-console.log("Host pipeline: 7 scenarios passed; no real side effects or model requests");
+// The actual registry can distinguish these fixtures when the unrestricted
+// catalog is available. The execution lookup alone collapses both to absent.
+const pipelineUrl = pathToFileURL(resolve(pipelinePath));
+const requireHost = createRequire(pipelineUrl);
+const hostModule = (name) => import(pathToFileURL(requireHost.resolve(name)).href);
+const { Context } = await hostModule("@deepseek-ai/cordis");
+const { createScope } = await hostModule("@deepseek-ai/dsh-scope");
+const { ToolsService } = await import(new URL("./index.js", pipelineUrl));
+const registry = new Context();
+registry.provide("systemPrompt", { tools() {} });
+const fiber = registry.plugin(ToolsService);
+await setImmediate();
+assert.ok(registry.tools, "host registry did not activate");
+const registeredTool = "fixture_inventory";
+registry.tools.register({
+  name: registeredTool,
+  output: { schema: { type: "string" }, render: () => [] },
+  execute: () => assert.fail("registry introspection cannot dispatch"),
+});
+const scope = {};
+const scoped = createScope(registry, scope);
+try {
+  assert.ok(registry.tools.executable(registeredTool, scope));
+  scoped.ctx.get("tools").restrict({ deny: [registeredTool] });
+  assert.ok(registry.tools.get(registeredTool), "restricted tool remains registered");
+  assert.equal(registry.tools.executable(registeredTool, scope), undefined);
+  assert.equal(registry.tools.get("fixture_unregistered_tool"), undefined);
+  assert.equal(registry.tools.executable("fixture_unregistered_tool", scope), undefined);
+} finally {
+  await scoped.dispose();
+  fiber.dispose();
+}
+
+console.log("Host pipeline: 7 scenarios and scoped registry contrast passed; no real side effects or model requests");
