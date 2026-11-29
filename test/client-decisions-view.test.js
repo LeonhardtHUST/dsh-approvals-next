@@ -1891,7 +1891,7 @@ test("换会话：新会话的第一批只登记、不动画（基线随会话�
   assert.deepEqual(view.animatedIds(), ["other-c"], "新会话里新冒出来的那条照样要有动画");
 });
 
-test("keyframes 只往文档里注一次；没有 document 也只是不动画、不崩", async () => {
+test("会话样式按固定 ID 各注一次；没有 document 也不崩", async () => {
   // 这一条补的是**有** document 的那一半：样式表必须幂等注入。
   // （「没有 document 不能抛错」由上面几条天然覆盖——Node 环境里 `document`
   //  根本不存在，而它们全都跑绿了；实现读不到 document 就返回 false。）
@@ -1915,10 +1915,12 @@ test("keyframes 只往文档里注一次；没有 document 也只是不动画、
   };
   try {
     const view = await renderDecisions({ page: ANIM_TWO });
-    assert.equal(appended.length, 1, `第一次挂载应注入一次 keyframes，实际 ${appended.length} 次`);
-    const style = appended[0];
-    // id 是幂等判定的唯一依据，名字错了就等于每次都新注一个。
-    assert.equal(style.id, "dsh-decision-row-enter-css", "注入的 <style> 要带固定 id");
+    assert.equal(appended.length, 2, "首次挂载应注入入场动画和共享面板 CSS");
+    const style = byId.get("dsh-decision-row-enter-css");
+    const shared = byId.get("dsh-decision-engine-panel-css");
+    assert.ok(style, "缺少固定 ID 的 keyframes 样式");
+    assert.ok(shared, "缺少设置页和会话页共用的样式表");
+    assert.match(shared.textContent, /\.de-tolerance__stops\s*\{/);
     assert.equal(style.tagName, "STYLE", "注的必须是 <style>");
     assert.equal(style.dataset.plugin, "dsh-decision-engine", "要能看出这条样式是谁注的");
     // 关键帧名必须与行上那条 `animation` 引用得上（对不上就是静默不播）。
@@ -1938,19 +1940,19 @@ test("keyframes 只往文档里注一次；没有 document 也只是不动画、
     assert.notEqual(fromBg, toBg, "起始背景色与默认色必须不同（否则等于没动画）");
     assert.match(toBg, /,\s*0\s*\)|transparent/, `to 帧应褪到透明/默认色，实际：${toBg}`);
 
-    // 同一个实例里再来一轮轮询 + 一次纯界面动作：都不该再注第二个 <style>。
+    // 同一个实例里再来一轮轮询 + 一次纯界面动作：都不该另注 <style>。
     await view.poll(animThree());
     await view.clickTh(COL.ts);
-    assert.equal(appended.length, 1, `轮询/重绘后仍只该有一个 <style>，实际 ${appended.length} 个`);
+    assert.equal(appended.length, 2, "轮询/重绘不重复注入样式");
     // 有文档可注时动画才是「有处可播」的：这一轮的新记录确实拿到了 animation。
     assert.deepEqual(view.animatedIds(), ["rec-3"]);
 
     // **再挂载一个视图实例**（reconcile 重挂 / 热重载后是全新的一份组件与模块）。
     // 幂等判定必须跨实例成立——它查的是文档，不是组件里的某个标记。
     const second = await renderDecisions({ page: ANIM_TWO });
-    assert.equal(appended.length, 1, `第二个实例挂载后仍只该有一个 <style>，实际 ${appended.length} 个`);
+    assert.equal(appended.length, 2, "第二个实例复用两份样式");
     await second.poll(animThree());
-    assert.equal(appended.length, 1, "复用已注过的样式表，不是复用已断掉的动画");
+    assert.equal(appended.length, 2, "复用已注过的样式表，不是复用已断掉的动画");
     assert.deepEqual(second.animatedIds(), ["rec-3"], "第二个实例的动画照样要能播");
   } finally {
     // 必须拆掉：本文件其它用例都靠 `typeof document === "undefined"` 这条
@@ -2002,14 +2004,19 @@ function tolerancePage(over = {}) {
   };
 }
 
-test("决策历史页渲染四段滑块（车厢里就能调，不用跳去配置页）", async () => {
-  const { text } = await renderDecisions({
+test("决策历史页渲染四个有序安全档位，共用一个按钮组", async () => {
+  const { tree, text } = await renderDecisions({
     page: { entries: threeRows().entries, tolerance: tolerancePage() },
   });
-  assert.ok(text.includes("安全档位"), `决策历史页缺少滑块：\n${text.slice(0, 900)}`);
-  for (const name of ["不问", "少问", "默认", "多问"]) {
-    assert.ok(text.includes(name), `缺少「${name}」段`);
-  }
+  assert.ok(text.includes("安全档位"), `决策历史页缺少安全档位：\n${text.slice(0, 900)}`);
+  const group = findNodes(tree, "div").find((node) => node.props.className === "de-tolerance__stops");
+  assert.ok(group, "四段应共用一个外框");
+  assert.equal(group.props.role, "group");
+  assert.equal(group.props["aria-label"], "安全档位");
+  assert.deepEqual(group.children.map((node) => node.type), Array(4).fill("button"), "没有额外的横线或圆点节点");
+  assert.deepEqual(group.children.map((node) => collectText(node).join("")), ["不问", "少问", "默认", "多问"]);
+  assert.deepEqual(group.children.map((node) => node.props["aria-pressed"]), [false, false, true, false]);
+  assert.ok(group.children.every((node) => node.props.className === "de-tolerance__stop" && node.props.disabled === false));
   // 不是下拉，且当前档位的**语义说明**必须在（T1：只说这一档做什么，
   // 不再换算成「只问最前 N% 的调用」——那对冷启动与按点分义都对不上）。
   assert.ok(
@@ -2022,6 +2029,43 @@ test("决策历史页渲染四段滑块（车厢里就能调，不用跳去配�
     `应写明档位不改变强制审批，实际：\n${text.slice(0, 900)}`,
   );
   assert.equal(text.includes("只问最前"), false, "不该再出现「只问最前 N%」那种换算");
+});
+
+test("会话保存中禁用四个按钮，但仍显示当前的乐观档位", async () => {
+  const page = { entries: [], tolerance: tolerancePage() };
+  const { tree } = await renderDecisions({
+    page,
+    slots: { [SLOTS.toleranceSaving]: true, [SLOTS.toleranceDraft]: { ...page.tolerance, level: "cautious" } },
+  });
+  const stops = findNodes(tree, "button").filter((node) => node.props.className === "de-tolerance__stop");
+  assert.equal(stops.length, 4);
+  assert.deepEqual(stops.map((node) => node.props.disabled), [true, true, true, true]);
+  assert.deepEqual(stops.map((node) => node.props["aria-pressed"]), [false, false, false, true]);
+});
+
+test("共享安全档位 CSS 保持一行共框，区分选中、焦点和禁用", () => {
+  const css = readFileSync(new URL("../lib/client.config.css", import.meta.url), "utf8");
+  const rule = (selector) => {
+    const start = css.indexOf(`${selector} {`);
+    assert.notEqual(start, -1, `缺少 CSS 规则：${selector}`);
+    return css.slice(start + selector.length + 2, css.indexOf("}", start));
+  };
+  const group = rule(".de-tolerance__stops");
+  assert.match(group, /grid-auto-flow: column;/);
+  assert.match(group, /grid-auto-columns: minmax\(0, 1fr\);/);
+  assert.match(group, /gap: 0;/);
+  assert.match(group, /border: 1px solid var\(--de-tol-border\);/);
+  const stop = ".de-tolerance .de-tolerance__stop";
+  assert.match(rule(stop), /border: 0;/);
+  assert.match(rule(`${stop} + .de-tolerance__stop`), /border-inline-start: 1px solid/);
+  assert.match(rule(".de-tolerance__label"), /text-overflow: ellipsis;\s*white-space: nowrap;/);
+  const pressed = `${stop}[aria-pressed="true"]`;
+  assert.match(rule(pressed), /border-inline-start-color: transparent;/);
+  assert.match(rule(pressed), /background: var\(--de-tol-accent\); color: var\(--de-tol-contrast\);/);
+  assert.match(rule(`${pressed} + .de-tolerance__stop`), /border-inline-start-color: transparent;/);
+  assert.match(rule(`${stop}:focus-visible`), /outline: 2px solid/);
+  assert.match(rule(`${pressed}:focus-visible`), /outline-color: var\(--de-tol-contrast\);/);
+  assert.match(rule(`${stop}:disabled`), /cursor: not-allowed;/);
 });
 
 test("空态（本会话没有记录）仍然有滑块可调", async () => {

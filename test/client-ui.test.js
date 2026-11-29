@@ -133,6 +133,8 @@ async function render(status, options = {}) {
   let created = 0;
 
   let stateIndex = 0;
+  let refIndex = 0;
+  const refs = [];
   const reactStub = {
     createElement(type, props, ...children) {
       created += 1;
@@ -141,6 +143,10 @@ async function render(status, options = {}) {
     useState(initial) {
       const index = stateIndex;
       stateIndex += 1;
+      if (options.interactive) {
+        if (!Object.hasOwn(slots, index)) slots[index] = typeof initial === "function" ? initial() : initial;
+        return [slots[index], (next) => { slots[index] = typeof next === "function" ? next(slots[index]) : next; }];
+      }
       if (Object.hasOwn(slots, index)) return [slots[index], () => {}];
       return [typeof initial === "function" ? initial() : initial, () => {}];
     },
@@ -148,7 +154,7 @@ async function render(status, options = {}) {
       return fn;
     },
     useRef(value) {
-      return { current: value };
+      return options.interactive ? refs[refIndex++] ??= { current: value } : { current: value };
     },
     useEffect(fn) { effects.push(fn); },
     /**
@@ -225,9 +231,13 @@ async function render(status, options = {}) {
   await import(dataUrl);
   assert.ok(typeof component === "function", "client bundle 未注册配置组件");
 
-  const entry = component({ view: options.view ?? "page" });
-  const tree = typeof entry?.type === "function" ? entry.type(entry.props) : entry;
-  return { tree, text: collectText(tree).join("\n"), controls: collectControls(tree), i18n, effects, created };
+  function redraw() {
+    stateIndex = refIndex = created = effects.length = 0;
+    const entry = component({ view: options.view ?? "page" });
+    const tree = typeof entry?.type === "function" ? entry.type(entry.props) : entry;
+    return { tree, text: collectText(tree).join("\n"), controls: collectControls(tree), i18n, effects, created, redraw };
+  }
+  return redraw();
 }
 
 /** 递归收集渲染树里的文本（含 value / placeholder 属性）。 */
@@ -2525,8 +2535,7 @@ test("滑块独占一整行，没被塞进 rowLine 的右半边（真机竖排�
   //
   // 因此这里断言两件事：
   //   1. 滑块**不在**任何 rowLine 容器里（它自成一块 `toleranceSection`）；
-  //   2. 四个落点各自 `minWidth: max-content` 且 `whiteSpace: nowrap`
-  //      ——这两条是「标签永不换行」的实现手段，少了任何一条就会重现竖排。
+  //   2. 四个落点都是共享分段按钮，标签的单行约束由 CSS 统一提供。
   const { tree } = await render(stateWith({}), {
     slots: { [SLOTS.decisions]: decisionsFixture },
   });
@@ -2558,12 +2567,7 @@ test("滑块独占一整行，没被塞进 rowLine 的右半边（真机竖排�
 
   assert.equal(stopButtons.length, 4, `应有四个落点按钮，实际 ${stopButtons.length}`);
   for (const button of stopButtons) {
-    assert.equal(button.props.style.whiteSpace, "nowrap", "落点必须禁止换行（否则中文会竖着叠成一列）");
-    assert.equal(
-      button.props.style.minWidth,
-      "max-content",
-      "落点必须用 max-content（纯 minWidth:0 会让标签逐字换行）",
-    );
+    assert.match(button.props.className, /\bde-tolerance__stop\b/);
   }
 
   // 每个落点都不能落在 rowLine 里（那就是事故的形状）。
@@ -4019,6 +4023,109 @@ test("可选请求等渲染后再发；折叠区与默认回退不查模型目�
   assert.equal(modelsSignal?.aborted, true, "退出面板后不继续处理手动获取的回包");
 });
 
+
+// 保存响应与 React 提交之间故意不 redraw：队列必须能直接比较 ACK。
+for (const initial of [false, true]) {
+  test(`保存中拨回原值 ${initial}：第二次写入以首轮回包为基线`, async (t) => {
+    const writes = [];
+    let persisted = initial;
+    let release;
+    const hold = new Promise((resolve) => { release = resolve; });
+    t.mock.method(globalThis, "fetch", async (url, init) => {
+      if (init.method !== "PUT") return new Response(JSON.stringify(stateWith({ enabled: persisted })));
+      assert.match(url, /\/config$/);
+      const { enabled } = JSON.parse(init.body);
+      writes.push(enabled);
+      if (writes.length === 1) await hold;
+      persisted = enabled;
+      return new Response(JSON.stringify(stateWith({ enabled: persisted })));
+    });
+    const page = await render(stateWith({ enabled: initial }), { interactive: true });
+    const toggle = (tree) => findNode(
+      findNode(tree, (node) => node.props["data-field"] === "enabled"),
+      (node) => node.type === "button",
+    );
+    try {
+      toggle(page.tree).props.onClick();
+      assert.deepEqual(writes, [!initial]);
+      toggle(page.redraw().tree).props.onClick();
+      assert.deepEqual(writes, [!initial], "首轮仍在途，不应并发写入");
+    } finally {
+      release();
+    }
+    await new Promise(setImmediate);
+    assert.deepEqual(writes, [!initial, initial]);
+    assert.equal(persisted, initial);
+    assert.match(page.redraw().text, /已保存/);
+  });
+}
+
+test("决策点回拨与失败重试均以最后确认状态为准", async (t) => {
+  let persisted = "enforce";
+  const writes = [];
+  let release;
+  const hold = new Promise((resolve) => { release = resolve; });
+  const payload = () => ({ ...decisionsFixture, points: decisionsFixture.points.map((point) =>
+    point.id === "retrieval" ? { ...point, mode: persisted } : point) });
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    if (init.method !== "PUT" || !url.endsWith("/decisions")) return new Response(JSON.stringify(stateWith({})));
+    const mode = JSON.parse(init.body).points.retrieval;
+    writes.push(mode);
+    if (writes.length === 1) await hold;
+    if (writes.length === 2) return new Response('{"error":"fixture write failed"}', { status: 500 });
+    persisted = mode;
+    return new Response(JSON.stringify(payload()));
+  });
+  const page = await render(stateWith({}), { interactive: true, slots: { [SLOTS.decisions]: payload() } });
+  const pressMode = (tree, label) => findNode(tree, (node) => node.props.className === "de-cfg__mode"
+    && node.children.includes(label)).props.onClick();
+  try {
+    pressMode(page.tree, "观察");
+    assert.deepEqual(writes, ["observe"]);
+    pressMode(page.redraw().tree, "生效");
+    assert.deepEqual(writes, ["observe"]);
+  } finally {
+    release();
+  }
+  await new Promise(setImmediate);
+  const failed = page.redraw();
+  assert.deepEqual(writes, ["observe", "enforce"]);
+  assert.equal(persisted, "observe");
+  assert.match(failed.text, /fixture write failed/);
+  findNode(failed.tree, (node) => node.type === "button" && node.children.includes("重试")).props.onClick();
+  await new Promise(setImmediate);
+  assert.deepEqual(writes, ["observe", "enforce", "enforce"]);
+  assert.equal(persisted, "enforce");
+  assert.match(page.redraw().text, /已保存/);
+});
+
+test("配置 PUT 失败不丢草稿，可重试并重新读回服务器值", async (t) => {
+  let persisted = false;
+  const writes = [];
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    if (init?.method === "PUT") {
+      assert.match(url, /\/config$/);
+      const { enabled } = JSON.parse(init.body);
+      writes.push(enabled);
+      if (writes.length === 1) return new Response('{"error":"fixture config failed"}', { status: 500 });
+      persisted = enabled;
+    } else assert.match(url, /\/status$/);
+    return new Response(JSON.stringify(stateWith({ enabled: persisted })));
+  });
+  const page = await render(stateWith({ enabled: false }), { interactive: true });
+  const row = findNode(page.tree, (node) => node.props["data-field"] === "enabled");
+  findNode(row, (node) => node.type === "button").props.onClick();
+  await new Promise(setImmediate);
+  const failed = page.redraw();
+  assert.match(failed.text, /fixture config failed/);
+  assert.equal(persisted, false);
+  findNode(failed.tree, (node) => node.type === "button" && node.children.includes("重试")).props.onClick();
+  await new Promise(setImmediate);
+  assert.deepEqual(writes, [true, true]);
+  assert.match(page.redraw().text, /已保存/);
+  const refreshed = await (await fetch("/api/decision-engine/status")).json();
+  assert.equal(refreshed.enabled, true);
+});
 
 // ------------------------------------------------- 百炼预设（Workspace / 地域）
 

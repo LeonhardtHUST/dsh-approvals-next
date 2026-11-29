@@ -103,6 +103,74 @@
 }
 .de-settings .de-cfg__control button[aria-pressed] { background: var(--de-border) !important; }
 .de-settings .de-cfg__control button[aria-pressed="true"] { background: var(--de-accent) !important; }
+/* 安全档位（DEC-088 / DEC-095）：一个外框、一行等宽的相邻段。
+ * 令牌定义在控件自己身上，以便没有 .de-settings 外壳的会话页复用。 */
+.de-tolerance {
+  --de-tol-text: var(--dsw-alias-label-primary, CanvasText);
+  --de-tol-border: var(--dsw-alias-border-l2, GrayText);
+  --de-tol-hover: var(--dsw-alias-interactive-bg-hover-solid, Canvas);
+  --de-tol-accent: var(--dsw-alias-state-business-primary, Highlight);
+  --de-tol-contrast: var(--dsw-alias-state-business-contrast, HighlightText);
+  --de-tol-radius: 6px;
+  min-width: 0;
+}
+.de-tolerance__stops {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 0;
+  margin-top: 8px;
+  width: 100%;
+  box-sizing: border-box;
+  border: 1px solid var(--de-tol-border);
+  border-radius: var(--de-tol-radius);
+}
+.de-tolerance .de-tolerance__stop {
+  box-sizing: border-box;
+  display: flex; align-items: center; justify-content: center;
+  min-width: 0; min-height: 34px;
+  padding: 4px 2px; margin: 0;
+  border: 0; border-radius: 0;
+  background: transparent; color: var(--de-tol-text);
+  font: inherit; font-size: 12px; line-height: 1.3;
+  cursor: pointer;
+  transition: color 150ms ease, background-color 150ms ease;
+}
+.de-tolerance__label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.de-tolerance .de-tolerance__stop + .de-tolerance__stop { border-inline-start: 1px solid var(--de-tol-border); }
+.de-tolerance .de-tolerance__stop:first-child {
+  border-start-start-radius: calc(var(--de-tol-radius) - 1px);
+  border-end-start-radius: calc(var(--de-tol-radius) - 1px);
+}
+.de-tolerance .de-tolerance__stop:last-child {
+  border-start-end-radius: calc(var(--de-tol-radius) - 1px);
+  border-end-end-radius: calc(var(--de-tol-radius) - 1px);
+}
+.de-tolerance .de-tolerance__stop[aria-pressed="false"]:not(:disabled):hover { background: var(--de-tol-hover); }
+/* 选中态反色，两侧分隔线转透明但不改变宽度。 */
+.de-tolerance .de-tolerance__stop[aria-pressed="true"] {
+  border-inline-start-color: transparent;
+  background: var(--de-tol-accent); color: var(--de-tol-contrast);
+}
+.de-tolerance .de-tolerance__stop[aria-pressed="true"] + .de-tolerance__stop {
+  border-inline-start-color: transparent;
+}
+.de-tolerance .de-tolerance__stop:focus-visible {
+  outline: 2px solid var(--de-tol-accent);
+  outline-offset: -3px;
+}
+.de-tolerance .de-tolerance__stop[aria-pressed="true"]:focus-visible {
+  outline-color: var(--de-tol-contrast);
+}
+.de-tolerance .de-tolerance__stop:disabled { opacity: .55; cursor: not-allowed; }
+@media (prefers-reduced-motion: reduce) {
+  .de-tolerance .de-tolerance__stop { transition: none; }
+}
 .de-settings .de-cfg__footer {
   border-top: 1px solid var(--de-border); padding-top: var(--de-space-2);
   margin-top: var(--de-space-2);

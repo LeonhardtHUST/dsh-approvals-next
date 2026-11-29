@@ -25,8 +25,8 @@
 
 ## 本轮进行中
 
-- 2026-11-29 [上游可合并性评估](docs/engineering/2026-11-27-upstream-sync/README.md)已更新到 `6e39fb5`（增量 5 提交）。原 P1 审核比例控件建议直接适配共框四段；验收须覆盖设置页与会话页、窄屏和主题切换。未移植上游提交，匿名上报扩展不采纳。
-- 2026-11-27 上游差异评估（`ea2cd1b..upstream/main`，56 提交 / 136 文件）：结论与建议清单见 [评估汇总](docs/engineering/2026-11-27-upstream-sync/README.md)，分报告 [guard](docs/engineering/2026-11-27-upstream-sync/guard.md)、[features](docs/engineering/2026-11-27-upstream-sync/features.md)、[ui](docs/engineering/2026-11-27-upstream-sync/ui.md)。**没有高危漏修**：7 项上游提交在本分支已具备或不适用；1 处安全契约残留（`lib/scope.js:39` 的 `*** Move File: 源 → 目标` 未按箭头拆分，目标越界被当界内，已本地复现）；P1 短名单 4–7 项（scope 箭头、think_mode 自洽、删 key 按钮、审核比例分段控件、慢调用报警、草稿派生收敛）。**未合并任何上游代码、未改业务代码、未升版/推送/发布**，批次落地待授权。
+- 2026-11-29 [上游可合并性评估](docs/engineering/2026-11-27-upstream-sync/README.md)已更新到 `6e39fb5`，本轮已选择性手工适配 `think_mode`、经宿主解析器证实的移动路径范围缺口，以及设置页/会话页共框四档控件；详见 [本轮记录](docs/engineering/2026-11-29-settings-loading.md#第二阶段隔离-web-验收与上游落地)。匿名上报扩展不采纳，其余建议未改。
+- 2026-11-27 上游差异评估（`ea2cd1b..upstream/main`，56 提交 / 136 文件）：结论与建议清单见 [评估汇总](docs/engineering/2026-11-27-upstream-sync/README.md)，分报告 [guard](docs/engineering/2026-11-27-upstream-sync/guard.md)、[features](docs/engineering/2026-11-27-upstream-sync/features.md)、[ui](docs/engineering/2026-11-27-upstream-sync/ui.md)。**没有高危漏修**：7 项上游提交在本分支已具备或不适用；1 处分类器合成样例差异（后续确认单行 `Move File: 源 → 目标` 不是本机宿主语法，真实缺口见上行）；P1 短名单 4–7 项（scope 箭头、think_mode 自洽、删 key 按钮、审核比例分段控件、慢调用报警、草稿派生收敛）。**未合并任何上游代码、未改业务代码、未升版/推送/发布**，批次落地待授权。
 - 2026-11-24 选择性同步上游 2.0 功能（9c7f2e1 / 11134d8 / 2d1e8a0 / 0a04e86+600598b / ea2cd1b / 4bc9199），纳入清单、适配边界与验证见 [DECISIONS.md](DECISIONS.md) 的 DEC-091。当前**未升版**（`package.json` 仍 `1.17.0`）、**未推送**、**未发布**、**未安装本机 profile**；上游站点拆分（425b363）与 2.0 版本号（1b19db5 / 7d7f568）未跟进。待办：独立只读复核、提交与推送授权、是否升版/发布授权。本行与下面 1.16.5 阶段条目是两条独立工作线。
 - 2026-11-24 新增只读 bash 命令契约（DEC-092）：本地可静态证明的只读命令直接交宿主、不再进入模型审查，消除 `approval=never` 下回退模型 20s 超时导致的误拒。已通过独立只读复核（140+ 构造命令未发现误放）；**未安装本机 profile**，线上生效仍需发布授权。剩余已知边界：命令参数里出现 `rm`/`sudo` 等裸词仍会被旧三正则先拦；`git status`/`git diff` 仍走模型审查。`lib/guard/readonly-shell.js` 的 `-s` 与 `-cN` 上限问题已在复核后修正。
 - 本轮阶段 1 的 LOG-001 与 LOG-002 代码修复已完成，并通过独立只读验收。已提交 `48d6f4b`、`bf6295c`；随后以 `38f0d87` 发布 `1.16.5`，官方包核验通过。新修复尚未安装，当前 profile 仍为旧 `1.16.4`；`off` 配置失配仍待单独授权处理，线上新修复行为未验证。
@@ -35,13 +35,6 @@
 - 下一步：LOG-003 申请安装 `1.16.5`、重启并做只读 canary；LOG-009 另行调查；随后处理阶段 2（LOG-004 脱敏字段）与阶段 3 调查（LOG-005/006/007，LOG-008 正向验证）。
 
 ## 待解决
-
-- [ ] **WEB-001 P1 设置页连续保存时可能漏写回原值**
-  - 证据：独立审查在旧版客户端用假请求悬置 `enabled: true` 首次 PUT，等待期间再拨回 `false`；实际只发送第一次 PUT，界面却显示已保存。续跑使用上次渲染闭包的旧视图作比较，不属于本次首屏性能改动。
-  - 验收：同一场景发送 `true`、`false` 两次并且最终回读为 `false`；同时覆盖反向、保存失败重试，不以界面文案代替回读。
-- [ ] **WEB-002 P1 设置页加载优化的真实浏览器验收**
-  - 仓库实现与离线验收见 [设置加载记录](docs/engineering/2026-11-29-settings-loading.md)。本次未安装，浏览器打开现有 DSH Web 地址仅得到认证提示，尚无在线耗时。
-  - 验收：在同一授权测试 profile、相同主题和相近数据量下对比修改前后冷/热进入包详情的首屏与控件可用时间；验证折叠/展开、手动获取、主题切换和统计页，无多余首屏请求。安装与重启另行授权。
 
 - [ ] **LOG-001 P1 fallback effort 能力校验与当前 off 配置失配**
   - 状态与证据：仓库代码修复已完成，独立只读验收通过，并随 `1.16.5` 发布（官方包 44 个 lib 文件与源码逐字节一致，包内含 `fallback-capabilities.js`）。`vp exec node --test --test-timeout=60000 test/guard-*.test.js` 为 484/484，隔离安全情景为 96/96，`vp run verify:wiring` 通过；默认并发全量测试有 Windows 临时目录清理 `EPERM`，串行运行 1366/1366 通过。已确认配置/兼容性问题仍未处理：30 次 `codex-proxy` / `codex-auto-review` / `off` 回退全部失败，本次新增 5 次，均返回 `UNSUPPORTED_REASONING_EFFORT`（日志行 62397 起）。宿主已在 provider I/O 前校验并拒绝。预检语义：显式 effort 不被所选模型支持时，在 `llm.stream` 前失败；元数据无效或无法核实时保守失败；未显式配置 effort 时交宿主默认；旧宿主没有 `resolveModelInfo` 时保留 SDK 原校验路径，不算能力预检通过。不自动改模型或 effort，失败不缓存。当前 `off` 与所选模型能力不一致仍需单独授权处理。证据见 [审计报告][审计] §4、[工程方案][工程方案] §2 与 [回退实现][回退实现]。
@@ -89,6 +82,9 @@
   - 验收：Windows 上默认并发连续跑 3 轮无 `EPERM`，或明确隔离 cleanup/重试；不与 P1 回归混在一起。
 
 ## 本轮已完成
+
+- [x] **WEB-001 P1 设置页保存竞态**：以最后一次成功的服务端回包作为写入基线。正反回拨、配置与决策点失败重试通过自动回归；隔离 Web 实测 `PUT true`、`PUT false` 均 200，独立 `GET /status` 回读 `false`。
+- [x] **WEB-002 P1 设置页加载优化的真实浏览器验收**：隔离 DSH Web 用相同模板和测试数据各跑 5 次冷开/热开；初始插件请求从 4 到 3，冷开外壳与热开控件就绪更快，冷开控件就绪未测出提升；窄屏、折叠、手动获取、宿主主题标记和统计页通过。见 [实测记录](docs/engineering/2026-11-29-settings-loading.md#第二阶段隔离-web-验收与上游落地)。未安装到现用 profile。
 
 - 纪律补齐：[AGENTS.md](AGENTS.md) 加入目标与 todo、现场证据、never 不填提权参数、失败止损、脏文件保护、独立只读验收、推送/发布/安装授权、usage 真实性；[docs/releasing.md](docs/releasing.md) 与 [docs/local-dev-link.md](docs/local-dev-link.md) 去掉无条件提权提示和危险还原指引。
 - 审计刷新：固定 telemetry `11:47:17.406Z` 与捕获日志 `11:47:38.057Z` 两个截止，记录完整窗口、715 增量、fallback、通信、reported-error 和样本边界，见 [审计报告][审计]。

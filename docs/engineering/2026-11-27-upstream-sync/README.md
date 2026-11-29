@@ -20,6 +20,10 @@
 | `afe8715`（上游 DEC-096） | 用昨日统计聚合行生成 `pm: [[provider, model, 次数], …]` 随匿名事件发送；过滤 `server`、`unknown` 和无效行，清洗标识、至多 12 组，空时省略，`off` 不发。不含 token / 耗时 / prompt，但仍是新增对外传输的模型使用明细。**明确不采纳**：fork 按 [DEC-077](../../../DECISIONS.md#L250) 已移除匿名上报链路，不恢复 `TelemetryReporter` / `analytics.json` / 匿名档位，也不改本地 `telemetry.jsonl`、`stats.jsonl` 或决策历史。 |
 | `6e39fb5` | 英中 README 改用根 `hero.png`，删上游 `docs/assets/hero.jpeg`，向 `package.json` 的打包清单加入 PNG（旧上游 JPEG 332,665 字节，PNG 3,301,599 字节）。fork 两份 README 仍引用自己的 `docs/assets/hero.jpeg`（545,892 字节，`files` 已列 `docs`）；纯展示且直接跟随会增大包内图片，**不移植**。 |
 
+## 2026-11-29 选择性落地
+
+本轮按 fork 结构适配了 `19e1556` 的 `think_mode` 请求体兼容、`dedfcb7` → `67b9cbb` 的共享共框四档，以及 `8fdbe50` 对应的范围判定缺口，没有依次 cherry-pick 或整段合并。先前只用 fork 分类器复现的单行箭头写法**不是已装 DSH `0.2.2-rc.5` 的合法移动语法**：宿主使用 `Update File:` + 单独的 `Move to:`，路径内箭头应保留为字面值。本轮改的是实证缺口：合法缩进操作头、路径前导空白和字面 EOF 包装的目标分类。证据与浏览器验收见 [本轮记录](../2026-11-29-settings-loading.md#第二阶段隔离-web-验收与上游落地)。下方其余建议仍未实施。
+
 ## 双向流动的事实（避免把上游当单向源头）
 
 `git cherry HEAD upstream/main ea2cd1b` 与作者信息显示：`6e6ceb5`、`ace6e7e` 的补丁在本分支**已完全等价存在**（本分支先修，上游 cherry-pick）；`31915ad`、`c403127`、`b233227`、`f52dec6` 的作者或 commit message 明确写着来自本分支（LeonhardtHUST / 「cherry picked from」/「移植自 fork」）。这类条目在上游出现**不代表本分支缺失**，逐个核对后才下的结论见三份报告。
