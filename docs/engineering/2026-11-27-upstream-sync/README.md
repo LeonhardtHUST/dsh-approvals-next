@@ -1,15 +1,24 @@
 # 上游差异评估：`ea2cd1b..upstream/main`（2026-11-27）
 
-对 `zuosus/dsh-decision-engine` 在本分支上次同步基线上的 56 个新提交做适用性评估，判断哪些成果值得合并、哪些已经具备、哪些明确不做。分三份证据报告（本目录 `guard.md` / `features.md` / `ui.md`），本文是汇总与建议。
+对 `zuosus/dsh-decision-engine` 自上次同步基线以来的 61 个提交做适用性评估，判断哪些成果值得合并、哪些已经具备、哪些明确不做。原评估截至 `e3174c7`（56 个提交）；本次增量复核截至 `6e39fb5`（新增 5 个提交）。[守卫](guard.md)、[功能](features.md)保留原评估截点，[UI](ui.md)同步更新审核比例控件建议。
 
 **一句话结论**：**有值得合并的成果，但没有「上游修了而我们漏了」的高危缺陷**。真正建议动手的是 1 个安全契约小缺口 + 1 个自洽性缺陷 + 4 项独立 UI/诊断能力；最大的功能增量（免费模型兜底）成本 L，需先定产品口径。
 
 ## 范围与数据
 
-- `git log --oneline ea2cd1b..upstream/main` = **56 个提交**；`git diff --shortstat ea2cd1b..upstream/main` = **136 files changed, 23854 insertions(+), 2505 deletions(-)**。
-- 其中 3 个是 merge commit（`1b2324f` / `14e35ce` / `b0ae775`），内容与被合并分支逐字相同，不重复评估；4 个是版本号/图片/注释类（`18046c9`、`47b603a`、`5ec31aa`、`25bb042`、`cdf3336`、`5f3381e`、`3088056` 等）。
+- `ea2cd1b..6e39fb5` 共 **61 个提交**，净差异 **139 文件、+24213 / −2526**；原范围 `ea2cd1b..e3174c7` 共 56 个提交、136 文件、+23854 / −2505。本次增量 `e3174c7..6e39fb5` 共 **5 个提交、17 文件、+408 / −70**（`git rev-list --count`、`git diff --shortstat`；文件数和行数为各范围端点净差异，不相加）。
+- 原范围的 3 个 merge commit（`1b2324f` / `14e35ce` / `b0ae775`）不重复评估。增量的五条补丁在 `git cherry HEAD upstream/main e3174c7` 中均为 `+`；具体取舍仍以真实 diff 与 fork 现状为准。
 - 基线的准确说法（评估中校准的事实）：`ea2cd1b` **不是**本分支 HEAD 的祖先（`git merge-base --is-ancestor ea2cd1b HEAD` 退出码 1；`git merge-base HEAD upstream/main` = `ff75846`）。本分支是按 DEC-091 手工挑选并适配了 `ff75846..ea2cd1b` 的 31 个提交，因此下面一律按**代码现状**对照，不按 SHA 对应。
-- 上游 DEC 编号与本仓库 APPEND-ONLY 日志不同源：上游这批提交引用 DEC-071~092，本仓库同号条目含义不同（本仓库 DEC-072=百炼+TokenHub、DEC-089~092=发布与同步记录）。落地只能新开本仓库编号。
+- 上游 DEC 编号与本仓库 APPEND-ONLY 日志不同源：原评估范围引用上游 DEC-071~092，本次增量再涉及 DEC-095/096；本仓库的 DEC 编号不能按上游编号对应（本仓库 DEC-072=百炼+TokenHub、DEC-089~092=发布与同步记录）。落地只能新开本仓库编号。
+
+## 本次增量复核：`e3174c7..6e39fb5`
+
+| 提交 | 真实变更与本分支取舍 |
+|---|---|
+| `b625e46` / `4533bf2` | 各只改 `package.json` 的 `version`（`2.3.0 → 2.3.1 → 2.3.2`）；fork 是独立发行包 `@leonhardthust/dsh-decision-engine`，当前清单 `1.17.0`，两条不移植。这是 Git 中的清单版本，不代表已发布、已安装。 |
+| `67b9cbb`（上游 DEC-095） | 在 `dedfcb7`（DEC-088）已经去轨道、改四个独立按钮的基础上，改为**共用外框、相邻段零间距、选中段两侧分隔线透明**。组件代码的增量只有注释，行为不变；实际改动在 CSS、同步后的 bundle 和设计测试。fork 仍是旧滑轨，不能只摘后续 CSS；保留原 P1，直接按最终形态实现一次，不先落独立按钮中间态。见 [UI 详评](ui.md#dedfcb7--67b9cbb-重做人工审核比例分段控件上游-dec-088--dec-095)。 |
+| `afe8715`（上游 DEC-096） | 用昨日统计聚合行生成 `pm: [[provider, model, 次数], …]` 随匿名事件发送；过滤 `server`、`unknown` 和无效行，清洗标识、至多 12 组，空时省略，`off` 不发。不含 token / 耗时 / prompt，但仍是新增对外传输的模型使用明细。**明确不采纳**：fork 按 [DEC-077](../../../DECISIONS.md#L250) 已移除匿名上报链路，不恢复 `TelemetryReporter` / `analytics.json` / 匿名档位，也不改本地 `telemetry.jsonl`、`stats.jsonl` 或决策历史。 |
+| `6e39fb5` | 英中 README 改用根 `hero.png`，删上游 `docs/assets/hero.jpeg`，向 `package.json` 的打包清单加入 PNG（旧上游 JPEG 332,665 字节，PNG 3,301,599 字节）。fork 两份 README 仍引用自己的 `docs/assets/hero.jpeg`（545,892 字节，`files` 已列 `docs`）；纯展示且直接跟随会增大包内图片，**不移植**。 |
 
 ## 双向流动的事实（避免把上游当单向源头）
 
@@ -24,7 +33,7 @@
 | **P1** | scope 的 `*** Move File: 源 → 目标` 未按箭头拆分，目标越界会被当成界内 | `8fdbe50` 的残留 | 已复现：`kind: none`，应为 `outside-workspace`（`lib/scope.js:39`） | S |
 | **P1** | think_mode 传输层自洽：UI 把 provider 标 `unsupported` 并禁用，请求体却仍发 `think_mode` | `19e1556` | `lib/providers.js:1051` 无条件写；三态能力位在 `lib/providers.js:1099` | S |
 | **P1** | 「删除已配置 provider 的 API key」按钮 + `DELETE /api/decision-engine/config/key` | `cce4195` | 无该路由；服务端能力（`writeCredentialToDsh`/`persistConfig`/`keyStorage`）齐全 | S–M |
-| **P1** | 人工审核比例分段控件重做（横线滑轨 → 独立按钮） | `dedfcb7` | 仍是旧滑轨 `lib/client.js:1594-1667`，组件 `:2739-2820` | S–M |
+| **P1** | 人工审核比例分段控件重做（旧滑轨 → 共用外框的四档） | `dedfcb7` 打底，`67b9cbb` 定最终视觉 | 仍是旧滑轨，见 [内联样式](../../../lib/client.js#L1594-L1667)、[组件](../../../lib/client.js#L2739-L2820)；一次适配两处入口 | S–M |
 | **P1** | 连续 5 次调用 >10s 在统计 tab 报警（唯一新功能） | `4eb40eb` | 完全没有；`recordDecision` 早退在 `lib/index.js:2466` | M |
 | **P1/P2** | 草稿派生收敛成唯一 `draftFromStatus`（三份手写表 → 一处） | `f1189e3` | 三处手写表：`lib/client.js:6881` / `:7120` / `:7230`，本分支自有三格更多 | S–M |
 | P2 | 免费模型兜底簇（主模型 4xx/5xx 自动用免费通道重问一次，默认关） | `89f4875`+`c9290b2`+`242a875`+`adb1924`，前置 `9780303` | 不存在（`grep backupModel` 零命中）；下游结构（`degrade`/`recordDecision`/`patchDiffersFromServer`/`resolveProvider({server})`）对得上 | L |
@@ -48,7 +57,7 @@
 ## 建议的落地批次（待授权）
 
 1. **批次 1（S，先做）**：scope 箭头拆分、think_mode 自洽、两个标签；各一个提交，跑 `vp run verify`。
-2. **批次 2（P1 能力，独立可切）**：删 key 按钮 → 审核比例控件 → 慢调用报警 → 草稿派生收敛。
+2. **批次 2（P1 能力，独立可切）**：删 key 按钮 → 审核比例控件（一次落到 `67b9cbb` 的共框形态）→ 慢调用报警 → 草稿派生收敛。
 3. **批次 3（需先定口径）**：免费模型兜底（含 `#attempt` 抽取）；端砚 + `criteria`。
 4. **批次 4（可选）**：统计页对齐、grid picker、providers.json 数据化；`client-src` 拆分独立成一轮「纯搬移 + 字节比对」。
 
@@ -64,5 +73,6 @@
 
 - 三份报告里的结论都带本分支 `file:line`；关键项另跑了本地复现（`8fdbe50` 的 `classifyWorkspaceTarget` 四种输入）与只读检查（`dsh plugin --profile web list` 验证 CLI 安装命令形态）。
 - `ui.md` 的 hunks 数是**机械可落度线索**（在临时副本 `patch --dry-run`，含 offset/fuzz），不等于语义正确；实现时仍要按本分支结构重写。
-- 线上状态（CDN 文件是否部署、各家服务商端点/额度、`max_questions` 现状）本任务**无网络**，未验证，涉及线上的结论在报告中标了「待联网确认」。
+- 增量复核对照五条 `git show`、本 fork 源码及打包清单；将 `6e39fb5` 导出到临时目录，运行 `node --test` 的 `tolerance-design`、`model-usage`、`telemetry` 三组测试，**27/27 通过**。这是上游快照的结构/逻辑测试，不代表 fork 已实现或浏览器已验收。
+- 未核验线上状态（CDN 部署、端点/额度、匿名收集端实际行为或发布状态）；本次没有发送线上遥测。
 - 另注：DEC-091 的措辞「`lib/client.config.css` 由 `scripts/sync-config-css.mjs` 从 `lib/client.js` 生成」方向是反的——脚本读 CSS 文件、注入 `client.js` 的 `CFG_SECTION_CSS` 区（`scripts/sync-config-css.mjs:6-20`）。改样式永远改 CSS 源，然后跑脚本。DECISIONS.md 是 APPEND-ONLY，本处不改旧条目，以本次实测为准。

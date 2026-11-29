@@ -25,6 +25,7 @@
 
 ## 本轮进行中
 
+- 2026-11-29 [上游可合并性评估](docs/engineering/2026-11-27-upstream-sync/README.md)已更新到 `6e39fb5`（增量 5 提交）。原 P1 审核比例控件建议直接适配共框四段；验收须覆盖设置页与会话页、窄屏和主题切换。未移植上游提交，匿名上报扩展不采纳。
 - 2026-11-27 上游差异评估（`ea2cd1b..upstream/main`，56 提交 / 136 文件）：结论与建议清单见 [评估汇总](docs/engineering/2026-11-27-upstream-sync/README.md)，分报告 [guard](docs/engineering/2026-11-27-upstream-sync/guard.md)、[features](docs/engineering/2026-11-27-upstream-sync/features.md)、[ui](docs/engineering/2026-11-27-upstream-sync/ui.md)。**没有高危漏修**：7 项上游提交在本分支已具备或不适用；1 处安全契约残留（`lib/scope.js:39` 的 `*** Move File: 源 → 目标` 未按箭头拆分，目标越界被当界内，已本地复现）；P1 短名单 4–7 项（scope 箭头、think_mode 自洽、删 key 按钮、审核比例分段控件、慢调用报警、草稿派生收敛）。**未合并任何上游代码、未改业务代码、未升版/推送/发布**，批次落地待授权。
 - 2026-11-24 选择性同步上游 2.0 功能（9c7f2e1 / 11134d8 / 2d1e8a0 / 0a04e86+600598b / ea2cd1b / 4bc9199），纳入清单、适配边界与验证见 [DECISIONS.md](DECISIONS.md) 的 DEC-091。当前**未升版**（`package.json` 仍 `1.17.0`）、**未推送**、**未发布**、**未安装本机 profile**；上游站点拆分（425b363）与 2.0 版本号（1b19db5 / 7d7f568）未跟进。待办：独立只读复核、提交与推送授权、是否升版/发布授权。本行与下面 1.16.5 阶段条目是两条独立工作线。
 - 2026-11-24 新增只读 bash 命令契约（DEC-092）：本地可静态证明的只读命令直接交宿主、不再进入模型审查，消除 `approval=never` 下回退模型 20s 超时导致的误拒。已通过独立只读复核（140+ 构造命令未发现误放）；**未安装本机 profile**，线上生效仍需发布授权。剩余已知边界：命令参数里出现 `rm`/`sudo` 等裸词仍会被旧三正则先拦；`git status`/`git diff` 仍走模型审查。`lib/guard/readonly-shell.js` 的 `-s` 与 `-cN` 上限问题已在复核后修正。

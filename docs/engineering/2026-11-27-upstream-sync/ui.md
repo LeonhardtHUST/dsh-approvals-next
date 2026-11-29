@@ -1,13 +1,13 @@
 # 上游 UI 提交在本分支的适用性（2026-11-27）
 
-范围：`upstream/main` 相对本分支上次同步基线 `ea2cd1b` 之后的 15 个界面相关提交（`05795d1` … `cdf3336`）。
-方法：逐个 `git show <sha>` 读真实改动（含 `--stat` 与关键文件 diff）；再在本分支 `lib/client.js` / `lib/client.config.css` / `lib/client.config-controls.js` / `scripts/` 用 grep/read 定位对应区域给 `file:line`；最后把每个提交的 `lib/client.js`、`lib/client.config.css` 两个文件侧补丁抽出来，在临时副本上跑 `patch --dry-run` 统计 hunk 级可落度（这是**机械线索**，含 offset/fuzz 的「succeeded」不等于语义正确，只用于估成本）。
+范围：原评估涵盖 `ea2cd1b..e3174c7` 的 15 个界面相关提交；本次补充 `e3174c7..6e39fb5` 中的审核比例后续 `67b9cbb` 与 README 图片调整 `6e39fb5`。原有 hunk 统计不重算，也不用于推断后续提交能否直接应用。
+方法：逐个 `git show <sha>` 读真实改动（含 `--stat` 与关键文件 diff），再对照 fork 源码。原评估另将客户端及 CSS 补丁在临时副本上跑 `patch --dry-run` 统计 hunk 可落度；这是**机械线索**，含 offset/fuzz 的「succeeded」不等于语义正确。
 
 口径说明（与任务简报的一处出入，实测为准）：`lib/client.config.css` 是**可编辑源**，`scripts/sync-config-css.mjs` 把它写进 `client.js` 的 `CFG_SECTION_CSS` 区；`--check` 只做校验（`scripts/sync-config-css.mjs:5-8,18-30`，`--check` 在 `:22`）。所以任何 CSS 移植都改 `client.config.css` 然后跑脚本；反过来直接改 `client.js` 里的样式会被下次同步覆盖。`client.js:1038-1068` 的 `BEGIN/END CONFIG CONTROLS` 区同理，源在 `lib/client.config-controls.js:1-29`。
 
 ## ① 结论摘要
 
-1. 15 项里**真正值得动手 4 项**：`4eb40eb`（慢调用报警，P1）、`dedfcb7`（人工审核比例分段控件，P1）、`cce4195`（删除 provider key，P1）、`f1189e3`（草稿派生唯一化，P1/P2）。
+1. **真正值得动手的仍是 4 项**：`4eb40eb`（慢调用报警，P1）、`dedfcb7` + `67b9cbb`（人工审核比例分段控件，作为同一项 P1）、`cce4195`（删除 provider key，P1）、`f1189e3`（草稿派生唯一化，P1/P2）。
 2. 次优视觉项两项：`c380dd7`+`62e5652`（provider/model/storage 改 grid 按钮，成本 M）与 `35806ae`（统计页对齐配置页，成本 M-L）价值真实，但都要先和本分支既有版式/内容协商。
 3. 已具备或基本不适用 5 项：`f52dec6`（本分支 DEC-061 已实现；上游自己写明「移植自 fork 8238003」）、`dd1a61d`（连通性测试已在连接分组）、`128e1b3`（仅剩页脚 meta）、`666e32f`（本分支已用 aria-pressed）、`3088056`（纯注释）。
 4. 纯装饰 `5f3381e`（icon）与 `cdf3336`（hero 图）直接不做。
@@ -19,7 +19,7 @@
 | `c380dd7` | provider 改 grid 按钮 + key 徽标 | 能，但 provider 行要手改（5 hunk 落 2） | M | P2（与 `62e5652` 成对） |
 | `62e5652` | model / key 存储改 grid 按钮 | 能，但依赖 `c380dd7` 的 `beforeHint`（6 hunk 落 1） | M | P2（成对） |
 | `cce4195` | 删除当前 provider 的 API key | 能（4 hunk 落 3 + 新路由 + 新测试） | S-M | **P1** |
-| `dedfcb7` | 人工审核比例分段按钮重做 | 能（9 hunk 落 8，CSS 1/1 可落） | S-M | **P1** |
+| `dedfcb7` → `67b9cbb` | 人工审核比例：移除滑轨，再改为共框四段 | 能，按最终形态手工适配（原 `dedfcb7` 机械结果：JS 8/9、CSS 1/1） | S-M | **同一项 P1** |
 | `666e32f` | 三态按钮改 aria-pressed + CSS 选中态 | 能但基本重复 | S | P2 / 不做 |
 | `f1189e3` | 草稿派生收敛成唯一 `draftFromStatus` | 能（逻辑全在 client.js） | S-M | **P1**（结构收益） |
 | `35806ae` | 统计页对齐配置页视觉系统 | 能（33 hunk 落 27，CSS 2/2 可落） | M-L | P2 |
@@ -96,21 +96,23 @@
 
 **建议**：**P1**（功能缺口、独立、低风险）。
 
-### `dedfcb7` 重做人工审核比例分段控件（上游 DEC-088）
+### `dedfcb7` + `67b9cbb` 重做人工审核比例分段控件（上游 DEC-088 / DEC-095）
 
 **上游真实改动**：把「一条横线串四个圆点」的分段滑块改成四个 `.de-tolerance__stop` 线框按钮（选中反色），删除 `S.toleranceTrack / toleranceRail / toleranceStop / toleranceDot / toleranceLabel` 五个内联样式键，颜色/边框/圆角全部移到 `lib/client.config.css`（token 定义挂在 `.de-tolerance` 自身，配置页与「决策」会话页两处都能用），决策页的 `useEffect` 补注入样式源；新增 `test/tolerance-design.test.js`（174 行）钉住结构。
 
-**本分支现状**：仍是旧滑轨：`lib/client.js:1594`（toleranceTrack）、`:1612`（toleranceRail）、`:1630`（toleranceStop）、`:1648`（toleranceDot）、`:1667`（toleranceLabel）；组件 `ToleranceSlider` 在 `:2739-2820`（`index` 变量在 `:2765`），两处调用：决策页 `:4389`、配置页 `:8651`。样式注入：配置页 `ensurePanelCss()` 在 `:6841` 调用（定义 `:1211`），决策页 `useEffect` 只调 `ensureRowEnterCss()`（`:4203`）——所以放宽后**必须**给决策页补一次 `ensurePanelCss()`，否则会话页的四档按钮没有框线/选中态。
+**后续 `67b9cbb`**：没有改组件结构、档位或点击行为；两个分片只改注释。CSS 把边框与圆角移到 `.de-tolerance__stops`，`gap: 0`；各档不再单独画框，相邻档以 1px 左边框分隔，首末段贴合外框圆角，选中段仍用宿主令牌反色，并把自身与右邻的左边框颜色置为透明（保留占位宽度）。同步后的 bundle 重复这些改动；设计测试用共框/零间距/分隔线等断言替换了旧的单档线框断言。
 
-**能否脱离 client-src 单独取用**：能。client.js 9 hunk 落 8，失败 1 个是 `S.*` 样式块删除（本分支 S 结构与上游上下文不同）→ 手删 5 个键；CSS 1 hunk 直接 `git apply --check` 通过（落 `lib/client.config.css`，锚点可用 `:74-77` 附近）；新测试文件可直接取。
+**本分支现状**：仍是旧滑轨，见 [五个内联样式键](../../../lib/client.js#L1594-L1667)与 [`ToleranceSlider`](../../../lib/client.js#L2739-L2820)。它已用 `aria-pressed`，但仍渲染轨道和圆点，无后续 CSS 所需的类。两处调用：[会话决策页](../../../lib/client.js#L4389)、[配置页](../../../lib/client.js#L8651)；[配置页](../../../lib/client.js#L6841)已加载 `ensurePanelCss()`，[会话页的 effect](../../../lib/client.js#L4203)只加载进场样式。迁移时要为会话页也调用 `ensurePanelCss()`，裸 `.de-tolerance` 选择器保留。
 
-**界面/交互价值**：中上。这是真实可读性缺陷：横线穿过未选中圆点、选中态只靠颜色/尺寸差异，四档在窄面板里还靠 `minWidth:max-content` 硬撑（旧 S 里有注释说明真机坏过）。改后独立按钮 + 选中反色，明暗主题全走宿主语义令牌。
+**能否脱离 client-src 单独取用**：能，但 `67b9cbb` 本身不是对旧滑轨的完整补丁。原 `dedfcb7` 机械检查为 JS 8/9（失败处为 `S.*` 样式块删除）、CSS 1/1；这不是最终补丁的结果。实现时以 `dedfcb7` 的 DOM 改造打底，在 fork 的 [CSS 源](../../../lib/client.config.css) 直接写最终共框样式，再运行同步脚本；设计测试参照最终断言，按 fork 单文件结构适配，不找不存在的 `client-src`。
+
+**界面/交互价值**：中上。旧横线穿过未选中圆点，四档在窄面板还靠 `minWidth:max-content` 硬撑；共框版去轨道又明确表达四档同属一条轴。上游仍用 `auto-fit` 和 72px 最小列宽，不足以证明窄幅不换行；落地时需在两个入口检查明暗主题、窄面板、首/中/末段选中态与键盘焦点，同时保留 `aria-pressed`、禁用态、现有保存行为与校准说明。
 
 **成本**：S-M。
 
 **风险/冲突**：① 决策页不在 `.de-settings` 壳内，CSS 选择器必须同时覆盖 `.de-tolerance` 裸类（上游正是这么写的）；② 删 S 键前确认无其它引用（只有 `ToleranceSlider`）；③ DEC-061 原生下拉样式无交集；④ 与「四分组版式」无冲突。
 
-**建议**：**P1**（视觉/可读性修复，成本低）。
+**建议**：仍为原来的 **P1**（视觉/可读性修复，S-M）；一次落最终共框形态，不单列 `67b9cbb`，也不先实现独立按钮版。
 
 ### `666e32f` 三态按钮改 aria-pressed + CSS 选中态（上游 DEC-086）
 
@@ -213,10 +215,11 @@
 
 **建议**：**不做**（无行为变化；若采纳 `4eb40eb` 时顺手把新注释放在正确位置即可）。
 
-### 纯装饰两项
+### 纯装饰与资源打包
 
 - **`5f3381e` icon**：只改 `icon.svg` 图形。本分支 `icon.svg` 已有自有图形且经过本分支调整，无功能/可读性收益。**不做**。
-- **`cdf3336` hero 图**：只换 `docs/assets/hero.jpeg`（545KB→332KB），只影响 README 展示、与插件界面无关。**不做**（仓库体积若真在意，单独做图片压缩，不属于 UI 同步）。
+- **`cdf3336` hero 图**：只换 `docs/assets/hero.jpeg`（545KB→332KB），只影响 README 展示、与插件界面无关。**不做**。
+- **`6e39fb5` hero 路径/打包**：上游双语 README 改指向根 `hero.png`，删除 JPEG，打包清单显式加 PNG。fork 的 [英文 README](../../../README.md)和[中文 README](../../../README.zh.md)继续用现有 JPEG，且 [打包清单](../../../package.json#L18-L28)已含 `docs`。不跟随改图、路径或打包清单。
 
 ---
 
