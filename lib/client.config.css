@@ -125,6 +125,8 @@
 /* 原生下拉弹层（DEC-061，保留自 fork）：
  * 深色主题下 <select> 的弹层由浏览器绘制，与页面样式无关；选项文字会继承
  * 页面主文本色，而弹层底色是系统默认白 → 白底白字。颜色必须落到 option 上，
- * 并成对给出宿主令牌与系统色兜底；color-scheme 跟着主题探针走。 */
-.de-cfg select{color-scheme:var(--de-select-scheme,light dark)}
+ * 并成对给出宿主令牌与系统色兜底。宿主在 body 上切换深色标记，
+ * 直接用 CSS 跟随，无需在 React 渲染期间插入探针并同步读样式。 */
+.de-cfg select{color-scheme:light}
+body[data-ds-dark-theme] .de-cfg select{color-scheme:dark}
 .de-cfg select option{background-color:var(--dsw-alias-bg-layer-2,Canvas);color:var(--dsw-alias-label-primary,CanvasText)}

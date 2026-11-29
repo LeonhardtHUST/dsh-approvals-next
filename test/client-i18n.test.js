@@ -38,7 +38,7 @@ async function renderLang(options = {}) {
   const unique = `\n// lang-test-${loadSeq}\n`;
   const dataUrl = `data:text/javascript;base64,${Buffer.from(source + unique, "utf8").toString("base64")}`;
 
-  const slots = options.slots ?? {};
+  const slots = { 4: false, 19: { connection: true, guard: true, record: true, model: true }, ...options.slots };
   let stateIndex = 0;
   const reactStub = {
     createElement(type, props, ...children) {
@@ -118,7 +118,8 @@ async function renderLang(options = {}) {
   await import(dataUrl);
   assert.ok(typeof component === "function", "客户端 bundle 未注册组件");
 
-  const tree = component({ view: "config" });
+  const entry = component({ view: "page" });
+  const tree = entry.type(entry.props);
   return { tree, text: collectText(tree).join("\n"), controls: collectControls(tree), i18n, tail: tailComponent };
 }
 

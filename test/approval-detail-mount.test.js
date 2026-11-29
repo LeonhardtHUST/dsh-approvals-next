@@ -28,7 +28,7 @@ let loadSeq = 0;
  * @param status - `/status` 的响应（决定各开关的挂载行为）。
  * @returns `{ slots, priorities }`：注册到的 slot 名列表，以及每个 slot 的 priority。
  */
-async function loadWith(status) {
+async function loadWith(status, { failOnFocus = false } = {}) {
   const source = readFileSync(new URL("../lib/client.js", import.meta.url), "utf8");
   loadSeq += 1;
   const dataUrl = `data:text/javascript;base64,${Buffer.from(
@@ -56,7 +56,12 @@ async function loadWith(status) {
     },
   };
 
+  let onFocus;
+  let requests = 0;
+  const removed = [];
   globalThis.window = {
+    addEventListener(kind, listener) { if (kind === "focus") onFocus = listener; },
+    removeEventListener() {},
     __ModuleLoader__: {
       load({ factory }) {
         const bundle = factory((name) => {
@@ -71,9 +76,9 @@ async function loadWith(status) {
             subscribe: () => () => {},
           },
           slots: {
-            inject(_slot, callback) {
-              callback();
-              return () => {};
+            inject(slot, callback) {
+              const dispose = callback();
+              return () => { dispose?.(); removed.push(slot); };
             },
             register(meta, comp) {
               registered.push({ name: meta.name, priority: meta.priority, id: meta.id, comp });
@@ -88,10 +93,11 @@ async function loadWith(status) {
           },
         };
         // `/status` 由 apply() 里的 reconcile 读取：替换全局 fetch。
-        globalThis.fetch = async () => ({
-          ok: true,
-          text: async () => JSON.stringify(status),
-        });
+        globalThis.fetch = async () => {
+          requests += 1;
+          if (failOnFocus && requests > 1) throw new Error("status unavailable");
+          return { ok: true, text: async () => JSON.stringify(status) };
+        };
         bundle.apply(ctx);
       },
     },
@@ -101,6 +107,14 @@ async function loadWith(status) {
   // reconcile 是 async 的，等它落定（含 chain 上的微任务）。
   await new Promise((resolve) => setTimeout(resolve, 0));
   await new Promise((resolve) => setTimeout(resolve, 0));
+  if (failOnFocus) {
+    assert.equal(requests, 1, "两个槽位共享一次初始状态读取");
+    assert.equal(typeof onFocus, "function");
+    onFocus();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.equal(requests, 2, "focus 应重新读取状态，而不是复用已完成快照");
+    assert.deepEqual(removed, [], "状态读取失败不卸载现有槽位");
+  }
   return registered;
 }
 
@@ -162,17 +176,7 @@ test("只有三种状态：缺省 = 开、true = 开、false = 关（1 / 1 / 0�
 });
 
 test("status 读不到时保持现状（也不要因为一次请求失败就改动卡片）", async () => {
-  const source = readFileSync(new URL("../lib/client.js", import.meta.url), "utf8");
-  // 读不到状态的路径必须走「保持现状」：既不挂载也不卸载。这条对着源码
-  // 断言，因为模拟 fetch 抛错要额外铺一整套桩，而这里要守的只是「失败
-  // 分支存在，且没有顺手把卡片拆掉」。
-  //
-  // 判定那半句必须一起进正则：默认翻成「开」之后，把 `!== false` 写成
-  // `=== true` 不会让 catch 消失，只让「缺省」悄悄变回关——光断言 catch
-  // 存在的话，这条测试在语义已经错了的情况下依然全绿。
-  assert.match(
-    source,
-    /const reconcileApprovalDetail = async[\s\S]*?if \(status\?\.approvalDetailReadable !== false\)\s*mountApprovalDetail\(\);[\s\S]*?catch \(error\) \{[\s\S]*?log\("approval detail reconcile skipped:"/,
-    "reconcile 必须以 !== false 判定，且失败分支只记日志、保持现状",
-  );
+  const slots = await loadWith({}, { failOnFocus: true });
+  assert.equal(slots.filter((entry) => entry.name === DETAIL).length, 1);
+  assert.equal(slots.filter((entry) => entry.name === "conversation.view").length, 1);
 });

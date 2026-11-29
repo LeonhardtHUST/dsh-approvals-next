@@ -123,15 +123,19 @@ async function render(status, options = {}) {
   const unique = `\n// test-instance-${loadSeq}\n`;
   const dataUrl = `data:text/javascript;base64,${Buffer.from(source + unique, "utf8").toString("base64")}`;
 
-  // 主题探针（DEC-061）要看 `document`：`options.hostBackground` 说明
-  // 「宿主的基色会被算成什么」，这里造一个只够探针用的最小 document。
-  const host = installFakeHost(options.hostBackground);
-
-  const slots = { [SLOTS.status]: status, ...(options.slots ?? {}) };
+  const slots = {
+    4: false,
+    ...(!options.defaultSections && { 19: { connection: true, guard: true, record: true, model: true } }),
+    [SLOTS.status]: status,
+    ...(options.slots ?? {}),
+  };
+  const effects = [];
+  let created = 0;
 
   let stateIndex = 0;
   const reactStub = {
     createElement(type, props, ...children) {
+      created += 1;
       return { type, props: props ?? {}, children: children.flat(Infinity) };
     },
     useState(initial) {
@@ -146,9 +150,7 @@ async function render(status, options = {}) {
     useRef(value) {
       return { current: value };
     },
-    useEffect() {
-      // SSR 语义：effect 不执行，正好避免真实网络请求。
-    },
+    useEffect(fn) { effects.push(fn); },
     /**
      * 交互版图表用到的 hook。
      *
@@ -223,66 +225,9 @@ async function render(status, options = {}) {
   await import(dataUrl);
   assert.ok(typeof component === "function", "client bundle 未注册配置组件");
 
-  let tree;
-  try {
-    tree = component({ view: "config" });
-  } finally {
-    // 探针只在「组件渲染」这一段需要 document：渲染函数里探一次就够了。
-    host.restore();
-  }
-  return { tree, text: collectText(tree).join("\n"), controls: collectControls(tree), i18n, host };
-}
-
-/**
- * 造一个「只够主题探针用」的最小 `document`（DEC-061）。
- *
- * 探针（`hostColorScheme`）只需要三件事：`document.body.appendChild`、
- * `document.createElement`、`getComputedStyle(el).backgroundColor`。多给
- * 反而不像真环境——这里要钉的是「读到什么颜色就判成什么主题」以及
- * 「探针用完必须收掉」，不是浏览器会不会画那个 0 尺寸的 span。
- *
- * @param backgroundColor - `getComputedStyle` 返回的底色。不传（或传非字符串）
- *   就**根本不装** document：模拟 Node 渲染测试 / 宿主没给令牌时的
- *   「探不到」路径。
- * @returns `{ appended, restore }`：被 append 的探针节点（用来断言收尾）
- *   与还原全局对象的函数。
- */
-function installFakeHost(backgroundColor) {
-  if (typeof backgroundColor !== "string") {
-    return { appended: [], restore() {} };
-  }
-  const previousDocument = globalThis.document;
-  const previousComputedStyle = globalThis.getComputedStyle;
-  const appended = [];
-  globalThis.document = {
-    body: {
-      appendChild(node) {
-        appended.push(node);
-        return node;
-      },
-      removeChild() {},
-    },
-    createElement(tag) {
-      return {
-        tagName: String(tag).toUpperCase(),
-        style: { cssText: "" },
-        removed: false,
-        remove() {
-          this.removed = true;
-        },
-      };
-    },
-  };
-  globalThis.getComputedStyle = () => ({ backgroundColor });
-  return {
-    appended,
-    restore() {
-      if (previousDocument === undefined) delete globalThis.document;
-      else globalThis.document = previousDocument;
-      if (previousComputedStyle === undefined) delete globalThis.getComputedStyle;
-      else globalThis.getComputedStyle = previousComputedStyle;
-    },
-  };
+  const entry = component({ view: options.view ?? "page" });
+  const tree = typeof entry?.type === "function" ? entry.type(entry.props) : entry;
+  return { tree, text: collectText(tree).join("\n"), controls: collectControls(tree), i18n, effects, created };
 }
 
 /** 递归收集渲染树里的文本（含 value / placeholder 属性）。 */
@@ -1730,7 +1675,7 @@ test("每个分组标题是带 aria-expanded / aria-controls 的按钮（可点�
     const body = bodyOf(section);
     assert.ok(body !== undefined, `分组 ${id} 缺少与 aria-controls 对应的正文容器`);
     assert.equal(body.props.id, header.props["aria-controls"], `分组 ${id} 的 aria-controls 应指向自己的正文`);
-    // 折叠是 `hidden`，不是卸载：卸载会丢控件草稿（例如填了一半的 base URL）。
+    // 即使没有挂载控件，aria-controls 仍指向对应的容器。
     assert.equal(
       body.props.hidden === true,
       header.props["aria-expanded"] === "false",
@@ -1740,7 +1685,7 @@ test("每个分组标题是带 aria-expanded / aria-controls 的按钮（可点�
 });
 
 test("默认展开前两组（连接方式 / 守卫行为），记录与高级收起（DEC-051）", async () => {
-  const { tree } = await render(stateWith({}), { slots: { [SLOTS.decisions]: decisionsFixture } });
+  const { tree } = await render(stateWith({}), { defaultSections: true, slots: { [SLOTS.decisions]: decisionsFixture } });
   const sections = sectionsOf(tree);
   const states = sections.map((section) => [
     section.props["data-section"],
@@ -1880,18 +1825,16 @@ test("分组展开状态记在 localStorage，刷新后不弹回（DEC-051）", 
   }
 });
 
-test("折叠是 hidden 而不是卸载：控件草稿不会因为收起分组而丢（DEC-051）", async () => {
-  const { tree } = await render(stateWith({}), { slots: { [SLOTS.decisions]: decisionsFixture } });
+test("折叠分组保留 aria 容器但不构建正文", async () => {
+  const { tree } = await render(stateWith({}), { defaultSections: true, slots: { [SLOTS.decisions]: decisionsFixture } });
   const sections = sectionsOf(tree);
-  // 收起的组里，正文必须仍是一个**有内容的**节点，只是 props.hidden = true。
-  // 卸载会让 base URL 填到一半时一切归零（真实事故：切 tab 后草稿消失）。
   const collapsed = sections.filter((section) => headerOf(section).props["aria-expanded"] === "false");
   assert.ok(collapsed.length > 0, "默认应有收起的组");
   for (const section of collapsed) {
     const body = bodyOf(section);
     assert.ok(body !== undefined, `${section.props["data-section"]} 的正文容器应仍在树里`);
     assert.equal(body.props.hidden, true, "收起时应 hidden");
-    assert.ok((body.children ?? []).length > 0, "正文内容应保留（不是空壳）");
+    assert.equal(body.children.length, 0, "收起时不构建正文控件");
   }
   // 展开的组不能 hidden。
   for (const section of sections) {
@@ -3919,6 +3862,19 @@ test("宿主模型库：补档位失败保留目录，只标 effortsUnavailable"
   assert.deepEqual(kept.providers, previous.providers, "目录必须原样保留（清空会让已选项消失）");
 });
 
+test("宿主模型库：首次档位查询失败后，成功回包能恢复完整目录", async () => {
+  const { i18n } = await render(stateWith({}));
+  const result = guardCatalogFixture();
+  const recovered = i18n.reduceGuardCatalog(
+    { available: false, providers: [], status: "error" },
+    result,
+    { withQuery: true, provider: "primary", model: "m1" },
+  );
+  assert.equal(recovered.status, "ok");
+  assert.equal(recovered.available, true);
+  assert.deepEqual(recovered.providers, result.providers);
+});
+
 test("宿主模型库：补档位失败时告警判断保持未知，不消费旧档位清单", async () => {
   const { i18n } = await render(stateWith({}));
   const previous = guardCatalogFixture();
@@ -3955,12 +3911,8 @@ test("守卫关闭时：工具授权三态禁用，且首句说明没有拦截�
  * 症状：深色主题下 `<select>` 的弹层是白的，选项文字继承页面的白 →
  * **白底白字**，四个选项一个都看不见（用户截图只剩一条蓝色高亮）。
  *
- * 修法两半，测试也分两半：
- *   1. 颜色落到 `option` 上（宿主令牌 + 成对的系统色兜底）——样式表契约；
- *   2. `color-scheme` 由主题探针写进 `.de-cfg` 的 `--de-select-scheme`
- *      ——探针行为 + 渲染接线。
- * 只测其中一半都不够：没有 1 时弹层行没底色，没有 2 时弹层外框与滚动条
- * 还是浅色的。
+ * 颜色落到 option 上。color-scheme 由宿主的 body 标记驱动，
+ * 无需在渲染中修改 DOM 并同步读样式。
  * ============================================================ */
 
 test("样式表：原生下拉的选项自带不透明底色与主文本色，且兜底成对", () => {
@@ -3972,81 +3924,99 @@ test("样式表：原生下拉的选项自带不透明底色与主文本色，�
     /\.de-cfg select option\{background-color:var\(--dsw-alias-bg-layer-2,Canvas\);color:var\(--dsw-alias-label-primary,CanvasText\)\}/,
     "option 必须显式给底色与文字色（深色主题下白底白字的回归守卫）",
   );
-  assert.match(
-    source,
-    /\.de-cfg select\{color-scheme:var\(--de-select-scheme,light dark\)\}/,
-    "select 的 color-scheme 必须跟着探针走，并保留 light dark 兜底",
-  );
+  assert.match(source, /\.de-cfg select\{color-scheme:light\}/);
+  assert.match(source, /body\[data-ds-dark-theme\] \.de-cfg select\{color-scheme:dark\}/);
+  assert.doesNotMatch(source, /getComputedStyle\(probe\)/);
 });
 
-test("主题探针：深色底判 dark、浅色底判 light、透明底判「探不到」", async () => {
-  const { i18n } = await render(stateWith({}));
-  assert.equal(typeof i18n.hostColorScheme, "function", "hostColorScheme 应挂在 i18n 探针上");
-  assert.equal(typeof i18n.parseCssRgb, "function", "parseCssRgb 应挂在 i18n 探针上");
+test("设置首屏只构建加载外壳，摘要不挂载设置 hooks", async () => {
+  const loading = await render(null, { slots: { 4: true } });
+  assert.match(loading.text, /正在读取服务端配置/);
+  assert.equal(loading.controls.length, 0);
+  assert.equal(sectionsOf(loading.tree).length, 0);
+  const ready = await render(stateWith({}), { defaultSections: true });
+  assert.ok(loading.created < ready.created / 4, `loading=${loading.created}, ready=${ready.created}`);
+  const summary = await render(null, { view: "summary" });
+  assert.equal(summary.tree, "Decision Engine 守卫");
+  assert.equal(summary.effects.length, 0);
+});
 
-  // 探不到：Node 渲染测试里没有 document（也是宿主没给令牌时的形态）。
-  assert.equal(i18n.hostColorScheme(), null, "没有 document 时必须返回 null");
+test("状态已就绪、决策点仍在加载时可以显示安全档位", async () => {
+  const ready = await render(stateWith({ tolerance: toleranceFixture() }), { defaultSections: true });
+  assert.match(ready.text, /安全档位/);
+  assert.match(ready.text, /不问/);
+});
 
-  const dark = installFakeHost("rgb(19, 19, 22)");
+test("打开设置时共享在途状态请求，不发可选请求", async (t) => {
+  const urls = [];
+  let respond;
+  const pending = new Promise((resolve) => { respond = resolve; });
+  t.mock.method(globalThis, "fetch", (url) => {
+    urls.push(url);
+    return pending;
+  });
+  const loading = await render(null, { slots: { 4: true } });
+  const disposers = loading.effects.map((effect) => effect());
   try {
-    assert.equal(i18n.hostColorScheme(), "dark");
-    // 探针用完必须收掉：留着会在宿主的 DOM 与无障碍树里多一个节点。
-    assert.equal(dark.appended.length, 1, "应只插一个探针");
-    assert.equal(dark.appended[0].removed, true, "探针用完必须从 DOM 里移除");
+    assert.deepEqual(urls, ["/api/decision-engine/status"]);
   } finally {
-    dark.restore();
+    disposers.forEach((dispose) => dispose?.());
+    respond(new Response("{}"));
   }
+});
 
-  const light = installFakeHost("rgb(247, 247, 248)");
+test("可选请求等渲染后再发；折叠区与默认回退不查模型目录", async (t) => {
+  const urls = [];
+  let modelsSignal;
+  let releaseModels;
+  const pendingModels = new Promise((resolve) => { releaseModels = resolve; });
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    urls.push(url);
+    if (url.endsWith("/models")) {
+      modelsSignal = init.signal;
+      return pendingModels;
+    }
+    return new Response("{}");
+  });
+  // 浏览器的帧回调由测试手动推进，取消过的回调不能再发请求。
+  const frames = new Map();
+  let id = 0;
+  const prevFrame = globalThis.requestAnimationFrame;
+  const prevCancel = globalThis.cancelAnimationFrame;
+  globalThis.requestAnimationFrame = (fn) => { frames.set(++id, fn); return id; };
+  globalThis.cancelAnimationFrame = (key) => frames.delete(key);
+  t.after(() => {
+    if (prevFrame) globalThis.requestAnimationFrame = prevFrame;
+    else delete globalThis.requestAnimationFrame;
+    if (prevCancel) globalThis.cancelAnimationFrame = prevCancel;
+    else delete globalThis.cancelAnimationFrame;
+  });
+
+  const collapsed = await render(stateWith({ guardFallback: "model" }), {
+    slots: { 19: { connection: false, guard: false, record: false, model: false } },
+  });
+  const closedDisposers = collapsed.effects.map((effect) => effect());
+  closedDisposers.forEach((dispose) => dispose?.());
+  assert.equal(frames.size, 0);
+  assert.ok(urls.every((url) => url.endsWith("/status")));
+
+  const ready = await render(stateWith({ guardFallback: "session" }), { defaultSections: true });
+  const disposers = ready.effects.map((effect) => effect());
   try {
-    assert.equal(i18n.hostColorScheme(), "light");
+    assert.equal(frames.size, 2, "只排队获取决策点与当前连接的决策模型");
+    assert.ok(urls.every((url) => url.endsWith("/status")));
+    const getModels = findNode(ready.tree, (node) => node.type === "button" && node.children.includes("获取"));
+    assert.ok(getModels, "模型列表保留手动获取入口");
+    getModels.props.onClick();
+    assert.equal(frames.size, 1, "手动获取立即撤销排队的自动模型请求");
+    for (const run of frames.values()) run();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.deepEqual(urls.filter((url) => !url.endsWith("/status")).map((url) => url.split("/").at(-1)).sort(), ["decisions", "models"]);
   } finally {
-    light.restore();
+    disposers.forEach((dispose) => dispose?.());
+    releaseModels(new Response("{}"));
   }
-
-  // 透明底（宿主没定义 bg-base 时的计算值）判不出深浅，必须当「探不到」：
-  // 拿它猜会把深色主题误判成浅色，等于把 bug 又装回去。
-  const transparent = installFakeHost("rgba(0, 0, 0, 0)");
-  try {
-    assert.equal(i18n.hostColorScheme(), null);
-  } finally {
-    transparent.restore();
-  }
-
-  // 通道解析：rgba 的第四个分量是 alpha；半透明与读不懂的写法一律 null。
-  assert.deepEqual(i18n.parseCssRgb("rgb(1, 2, 3)"), [1, 2, 3]);
-  assert.deepEqual(i18n.parseCssRgb("rgba(19, 19, 22, 0.9)"), [19, 19, 22]);
-  assert.equal(i18n.parseCssRgb("rgba(0, 0, 0, 0.1)"), null);
-  assert.equal(i18n.parseCssRgb("transparent"), null);
-  assert.equal(i18n.parseCssRgb(""), null);
-});
-
-/** `.de-cfg` 根节点：`--de-select-scheme` 写在它的 style 上。 */
-function configContainer(tree) {
-  const container = findNode(tree, (node) => node.type === "div" && node.props?.className === "de-cfg");
-  assert.ok(container !== null, "没找到 .de-cfg 容器");
-  return container;
-}
-
-test("深色宿主：.de-cfg 把 --de-select-scheme 设成 dark", async () => {
-  const { tree } = await render(stateWith({}), { hostBackground: "rgb(19, 19, 22)" });
-  assert.equal(
-    configContainer(tree).props.style?.["--de-select-scheme"],
-    "dark",
-    "深色宿主下弹层必须按深色画，否则又是白底白字",
-  );
-});
-
-test("浅色宿主：.de-cfg 把 --de-select-scheme 设成 light", async () => {
-  const { tree } = await render(stateWith({}), { hostBackground: "rgb(250, 250, 251)" });
-  assert.equal(configContainer(tree).props.style?.["--de-select-scheme"], "light");
-});
-
-test("探不到宿主基色：不写 --de-select-scheme，交给 CSS 的 light dark 兜底", async () => {
-  // 没有 document（或令牌缺失）时不能瞎猜：写错比不写更糟——写错就是
-  // 「深色界面配浅色弹层」，不写则是浏览器按系统偏好判，至少不更差。
-  const { tree } = await render(stateWith({}));
-  assert.equal(configContainer(tree).props.style, undefined, "探不到时不该写一个猜出来的值");
+  assert.equal(modelsSignal?.aborted, true, "退出面板后不继续处理手动获取的回包");
 });
 
 
