@@ -41,7 +41,7 @@
 
 - [ ] **LOG-009 P2 Windows 并发测试临时目录清理稳定性**
   - 状态与证据：待调查。默认并发全量测试 1/1366 失败，为 Windows 临时目录清理 `EPERM`；串行 1366/1366 通过。`engine.test.js` 的旧 baseline 已出现同类 `EPERM`，因此不归为 P1 回归。
-  - 本轮：探测测试的独占临时目录已改为有限异步重试、不吞错。独立 Windows 工作树用可移植离线依赖跑通定向 56/56 和 12/12；全量第 1 轮 1526/1527、无清理错误，另有启动任务触发离线拦截，已停下一轮。已修复唯一失败断言对外部 `DSH_HOME` 的假设；仍需隔离启动任务后重验，不能视作三轮通过。
+  - 本轮：探测测试的独占临时目录已改为有限异步重试、不吞错。独立 Windows 工作树用可移植离线依赖跑通定向 56/56 和 12/12；全量第 1 轮 1526/1527、无清理错误，另有启动任务触发离线拦截，已停下一轮。已修复 `DSH_HOME` 断言并隔离客户端/路由 fixture 的启动请求。Linux 同离线守卫全量 1528/1528、零拦截；Windows 仍需三轮重验。
   - 验收：Windows 上默认并发连续跑 3 轮无 `EPERM`，或明确隔离 cleanup/重试；不与 P1 回归混在一起。
 
 ## 本轮已完成
@@ -53,18 +53,18 @@
 - [x] **LOG-005 TRANSPORT 稳定归类与失败不缓存**：隔离回归覆盖 SDK、流迭代、终止帧；失败不放行、不缓存，恢复后同参重新裁决。保留日志中已找不到事故窗口，无法判断历史样本具体是网络、协议还是超时。见 [调查记录](docs/audits/2026-11-29-todo-followup.md#log-005-与下一批)。
 - [x] **LOG-006 内部消息 root 目标被无关目录失败影响（仓库验收）**：`rootOf`、`resolveName` 与双方 Agent/Session ID 严格一致且非自指，并且服务来自 actor 作用域时，仅根目标跳过目录。不改变下游独立审批证明，非根、legacy 和身份不全保留原检查。原窗口的 128 条 observe 候选不是拦截，单条查询错误不能追认为 root。见 [本轮复核](docs/audits/2026-11-29-todo-followup.md)。
 - [x] **LOG-008 缓存正向验证（隔离 fixture）**：同会话同参 119,999 ms、120,000 ms 命中，120,001 ms 重新裁决；命中保留原裁决来源、延迟不重复记账，失败不缓存。未作线上命中率推断。见 [本轮复核](docs/audits/2026-11-29-todo-followup.md)。
-
-- 纪律补齐：[AGENTS.md](AGENTS.md) 加入目标与 todo、现场证据、never 不填提权参数、失败止损、脏文件保护、独立只读验收、推送/发布/安装授权、usage 真实性；[docs/releasing.md](docs/releasing.md) 与 [docs/local-dev-link.md](docs/local-dev-link.md) 去掉无条件提权提示和危险还原指引。
 - [x] **WEB-001 P1 设置页保存竞态**：以最后一次成功的服务端回包作为写入基线。正反回拨、配置与决策点失败重试通过自动回归；隔离 Web 实测 `PUT true`、`PUT false` 均 200，独立 `GET /status` 回读 `false`。
 - [x] **WEB-002 P1 设置页加载优化的真实浏览器验收**：隔离 DSH Web 用相同模板和测试数据各跑 5 次冷开/热开；初始插件请求从 4 到 3，冷开外壳与热开控件就绪更快，冷开控件就绪未测出提升；窄屏、折叠、手动获取、宿主主题标记和统计页通过。见 [实测记录](docs/engineering/2026-11-29-settings-loading.md#第二阶段隔离-web-验收与上游落地)。未安装到现用 profile。
 - 审计刷新：固定 telemetry `11:47:17.406Z` 与捕获日志 `11:47:38.057Z` 两个截止，记录完整窗口、715 增量、fallback、通信、reported-error 和样本边界，见 [审计报告][审计]。
 - 历史待办登记：当时 LOG-001 至 LOG-009 全部未解决，均带优先级、脱敏证据和验收条件。
+
+- 纪律补齐：[AGENTS.md](AGENTS.md) 加入目标与 todo、现场证据、never 不填提权参数、失败止损、脏文件保护、独立只读验收、推送/发布/安装授权、usage 真实性；[docs/releasing.md](docs/releasing.md) 与 [docs/local-dev-link.md](docs/local-dev-link.md) 去掉无条件提权提示和危险还原指引。
 - 阶段 1 修复与发布：LOG-001、LOG-002 代码修复通过独立只读验收，随 `1.16.5`（源提交 `38f0d87`）发布，官方 tarball、exact/latest 和 lib 字节一致性核验通过。
 
 ## 下次接手
 
-[审计]: docs/audits/2026-11-17-post-release-log-audit.md
-[回退实现]: lib/guard/fallback.js
 以页首回查和「待解决」条目为准。先复验 Windows 默认并发，再确认 LOG-007 是否有留存的宿主事件证据；缺失时保留未知，不把执行报错或插件转交当成最终授权。
 
 [工程方案]: docs/engineering/2026-11-17-audit-remediation-plan.md
+[审计]: docs/audits/2026-11-17-post-release-log-audit.md
+[回退实现]: lib/guard/fallback.js

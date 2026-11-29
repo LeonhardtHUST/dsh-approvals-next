@@ -39,6 +39,7 @@ process.env.TZ = "Asia/Shanghai";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { clientLifecycle } from "./helpers/client-lifecycle.js";
 
 /** 每次加载都要拿到一份新的模块实例，否则 factory 只会跑第一次。 */
 let loadSeq = 0;
@@ -136,6 +137,7 @@ async function loadClient({ lang = "zh", status = {}, page = null } = {}) {
   };
 
   const registered = [];
+  const lifecycle = clientLifecycle();
   const originalFetch = globalThis.fetch;
   globalThis.fetch = async (url) => {
     const text = String(url);
@@ -175,12 +177,7 @@ async function loadClient({ lang = "zh", status = {}, page = null } = {}) {
               return () => {};
             },
           },
-          effect(body) {
-            const iterator = body();
-            let step = iterator.next();
-            while (!step.done) step = iterator.next(step.value);
-            return () => {};
-          },
+          effect: lifecycle.effect,
           on() {},
         };
         bundle.apply(ctx);
@@ -194,6 +191,7 @@ async function loadClient({ lang = "zh", status = {}, page = null } = {}) {
     await new Promise((resolve) => setTimeout(resolve, 30));
   } finally {
     globalThis.fetch = originalFetch;
+    lifecycle.dispose();
   }
 
   const found = registered.find((item) => item.meta?.name === "conversation.view");
@@ -380,6 +378,7 @@ async function renderDecisions({
   };
 
   const registered = [];
+  const lifecycle = clientLifecycle();
   const originalFetch = globalThis.fetch;
   // 注入的 page 优先；没给就退回「测试通过 slots[0] 注入的那一份」，
   // 否则 load() 会把注入的夹具覆盖成空列表，测试全部落空。
@@ -465,12 +464,7 @@ async function renderDecisions({
               return () => {};
             },
           },
-          effect(body) {
-            const iterator = body();
-            let step = iterator.next();
-            while (!step.done) step = iterator.next(step.value);
-            return () => {};
-          },
+          effect: lifecycle.effect,
           on() {},
         };
         bundle.apply(ctx);
@@ -531,6 +525,7 @@ async function renderDecisions({
     await renderAndSettle();
   } finally {
     globalThis.fetch = originalFetch;
+    lifecycle.dispose();
   }
 
   const found = registered.find((item) => item.meta?.name === "conversation.view");

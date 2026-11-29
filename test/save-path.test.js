@@ -206,6 +206,7 @@ test("/models：custom 不按 StartLux 类型过滤（用户自己的网关声�
       configPath,
       [
         "provider: custom",
+        "serverProvider: false",
         "customBaseUrl: https://relay.example.com/v1",
         "customModel: m-bamboo",
         "keyStorage: config",
@@ -251,7 +252,7 @@ test("/models：systemone 风格的端点不做类型过滤（沿用既有规则
     mkdirSync(join(home, "plugins", "dsh-decision-engine"), { recursive: true });
     writeFileSync(
       configPath,
-      ["provider: systemone", "systemoneApiKey: sk-TS-1234567890", ""].join("\n"),
+      ["provider: systemone", "serverProvider: false", "systemoneApiKey: sk-TS-1234567890", ""].join("\n"),
       { encoding: "utf8" },
     );
     await routes["/api/decision-engine/status"].fetch({ method: "GET" });

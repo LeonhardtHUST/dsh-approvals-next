@@ -35,9 +35,16 @@ test.afterEach(() => {
  * @returns `{ home, routes, dataDir }`：`routes` 是注册进来的路径表，
  *   `dataDir` 是插件的数据目录。
  */
-function setup() {
+function setup({ withStatus = false } = {}) {
   const home = mkdtempSync(join(tmpdir(), "dsh-decroute-"));
   process.env.DSH_HOME = home;
+  const dataDir = join(home, "plugins", "dsh-decision-engine");
+  if (withStatus) {
+    // A fresh install otherwise tries the free channel on status read. Tests
+    // that require the absence of config.yml continue to use an empty home.
+    mkdirSync(dataDir, { recursive: true });
+    writeFileSync(join(dataDir, "config.yml"), "serverProvider: false\n", "utf8");
+  }
   const routes = {};
   const connection = {
     fetch: {
@@ -59,7 +66,7 @@ function setup() {
     effect() {},
   };
   apply(ctx, {});
-  return { home, routes, dataDir: join(home, "plugins", "dsh-decision-engine") };
+  return { home, routes, dataDir };
 }
 
 /**
@@ -310,7 +317,7 @@ test("开关关闭后不再写明细（文件不会被创建）", async () => {
 });
 
 test("状态接口回报开关的生效值（默认开）", async () => {
-  const { home, routes } = setup();
+  const { home, routes } = setup({ withStatus: true });
   try {
     const { status, data } = await get(routes, "/api/decision-engine/status");
     assert.equal(status, 200);
@@ -386,7 +393,7 @@ test("config.yml 里遗留的退役键不再影响任何行为（旧配置平滑
   };
   try {
     // 不抛 = 带惰性键的旧配置仍能启动。
-    apply(ctx, {});
+    apply(ctx, { serverProvider: false });
 
     const { status, data } = await get(routes, "/api/decision-engine/status");
     assert.equal(status, 200, "带遗留键的配置应照常启动");
@@ -449,7 +456,7 @@ test("匿名统计已退役：仅提交旧配置键应拒绝且不落盘", async
 });
 
 test("状态接口不再提供匿名统计配置", async () => {
-  const { home, routes } = setup();
+  const { home, routes } = setup({ withStatus: true });
   try {
     const { data } = await get(routes, "/api/decision-engine/status");
     for (const key of ["telemetryLevel", "telemetryLevels", "telemetryEndpoint"]) {
@@ -463,7 +470,7 @@ test("状态接口不再提供匿名统计配置", async () => {
 // ------------------------------------------------------------------ 日志分文件与保留（T3）
 
 test("状态接口回显日志分文件/保留的默认值与可选清单", async () => {
-  const { home, routes } = setup();
+  const { home, routes } = setup({ withStatus: true });
   try {
     const { status, data } = await get(routes, "/api/decision-engine/status");
     assert.equal(status, 200);
@@ -687,7 +694,7 @@ test("sessionMetaOf：字符串 id（思维链翻译点）也能解析", () => {
 // ------------------------------------------------- 百炼 / TokenHub 配置路由
 
 test("百炼配置能保存并回显 Workspace/地域，端点按 workspace 拼出", async () => {
-  const { home, routes } = setup();
+  const { home, routes } = setup({ withStatus: true });
   try {
     const res = await routes["/api/decision-engine/config"].fetch({
       method: "PUT",

@@ -3,6 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { providerCatalog } from "../lib/providers.js";
+import { applyClientForRender } from "./helpers/client-lifecycle.js";
 
 const cssPath = new URL("../lib/client.config.css", import.meta.url);
 const css = existsSync(cssPath) ? readFileSync(cssPath, "utf8") : "";
@@ -48,7 +49,7 @@ async function render(slots = {}) {
           throw new Error(`unexpected require: ${name}`);
         });
         const registered = [];
-        bundle.apply({
+        applyClientForRender(bundle, {
           logger: { info() {}, warn() {} },
           locale: {
             register: () => () => {},
@@ -59,12 +60,7 @@ async function render(slots = {}) {
             inject(_slot, callback) { callback(); return () => {}; },
             register(_meta, comp) { registered.push(comp); return () => {}; },
           },
-          effect(body) {
-            const iterator = body();
-            let step = iterator.next();
-            while (!step.done) step = iterator.next(step.value);
-            return () => {};
-          },
+
         });
         component = registered[0];
       },

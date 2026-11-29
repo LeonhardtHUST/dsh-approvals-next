@@ -15,6 +15,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { applyClientForRender } from "./helpers/client-lifecycle.js";
 
 import { PROVIDER_PRESETS, providerCatalog } from "../lib/providers.js";
 
@@ -100,14 +101,8 @@ async function renderLang(options = {}) {
               return () => {};
             },
           },
-          effect(body) {
-            const iterator = body();
-            let step = iterator.next();
-            while (!step.done) step = iterator.next(step.value);
-            return () => {};
-          },
         };
-        bundle.apply(ctx);
+        applyClientForRender(bundle, ctx);
         component = registered[0];
         tailComponent = registered[1];
         i18n = bundle.i18n;

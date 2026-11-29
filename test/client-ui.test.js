@@ -18,6 +18,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { applyClientForRender } from "./helpers/client-lifecycle.js";
 
 // provider 清单与字段名的唯一真源在 providers.js（服务端下发给界面）。
 // 测试直接引用它，避免「测试抄一份清单、漏了新预设也照样绿」。
@@ -213,15 +214,8 @@ async function render(status, options = {}) {
               return () => {};
             },
           },
-          effect(body) {
-            // generator 里 yield 的 disposer 在真实 cordis 里由框架管理。
-            const iterator = body();
-            let step = iterator.next();
-            while (!step.done) step = iterator.next(step.value);
-            return () => {};
-          },
         };
-        bundle.apply(ctx);
+        applyClientForRender(bundle, ctx, options.startupFetch);
         component = registered[0];
         i18n = bundle.i18n;
       },
@@ -3959,9 +3953,14 @@ test("打开设置时共享在途状态请求，不发可选请求", async (t) =
     urls.push(url);
     return pending;
   });
-  const loading = await render(null, { slots: { 4: true } });
+  const timer = {};
+  const startPoller = t.mock.method(globalThis, "setInterval", () => timer);
+  const stopPoller = t.mock.method(globalThis, "clearInterval", () => {});
+  const loading = await render(null, { slots: { 4: true }, startupFetch: globalThis.fetch });
   const disposers = loading.effects.map((effect) => effect());
   try {
+    assert.equal(startPoller.mock.callCount(), 1, "插件生命周期启动了状态轮询");
+    assert.deepEqual(stopPoller.mock.calls.map(({ arguments: args }) => args[0]), [timer], "渲染夹具结束时取消同一个轮询");
     assert.deepEqual(urls, ["/api/decision-engine/status"]);
   } finally {
     disposers.forEach((dispose) => dispose?.());

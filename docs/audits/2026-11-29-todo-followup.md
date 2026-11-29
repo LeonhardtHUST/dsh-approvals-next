@@ -61,4 +61,4 @@ LOG-009：探测 [测试 fixture](../../test/engine.test.js) 的清理改为有�
 
 ### Windows 并发验收进展
 
-在独立同盘目录以 `git archive` 提供 `6f6592f`，缓存的纯 JS peer 依赖转为可读普通文件，不改原工作树/用户环境，以 native Windows Node v26.13.1、隔离 `DSH_HOME` 和离线守卫执行。定向 `engine` **56/56**、`server-provider-route` **12/12**，均零跳过和清理错误。默认并发首轮 **1526/1527**，零 `EPERM`/`ENOTEMPTY`/`EACCES`；唯一失败是路径测试无条件预期默认家目录，而实际正确使用了 runner 设置的隔离 `DSH_HOME`。已修正 fixture 同时断言默认及显式覆盖，Linux 带 `DSH_HOME` 定向 12/12。另有后台任务的离线拦截标记，未启动第 2、3 轮；保持离线守卫，后续应隔离对应测试启动任务，未完成 LOG-009。
+在独立同盘目录以 `git archive` 提供 `6f6592f`，缓存的纯 JS peer 依赖转为可读普通文件，不改原工作树/用户环境，以 native Windows Node v26.13.1、隔离 `DSH_HOME` 和离线守卫执行。定向 `engine` **56/56**、`server-provider-route` **12/12**，均零跳过和清理错误。默认并发首轮 **1526/1527**，零 `EPERM`/`ENOTEMPTY`/`EACCES`；唯一失败是路径测试无条件预期默认家目录，而实际正确使用了 runner 设置的隔离 `DSH_HOME`。已修正 fixture 同时断言默认及显式覆盖，Linux 带 `DSH_HOME` 定向 12/12。另有后台任务的离线拦截标记，未启动第 2、3 轮。Linux 复现后用调用栈确认两组未隔离行为：客户端/配置设计 fixture 运行启动状态刷新但未清理定时器；配置路由 fixture 在默认免费通道仍启用时读取状态。客户端测试改用本地启动状态桩并清理生命周期；仅在状态/模型路由 fixture 的隔离配置里关闭非被测免费通道。未改生产逻辑，也未放松离线守卫。修正后 Linux 以相同离线守卫执行已提交范围的全量用例 **1528/1528**，零跳过、零离线拦截；下一步以独立 Windows 环境重验。
