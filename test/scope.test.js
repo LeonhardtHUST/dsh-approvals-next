@@ -124,10 +124,69 @@ test("越界判定：认不出路径时保留未知",  () => {
 });
 
 test("多目标补丁任意一个越界都不能用首个工作区路径掩盖", () => {
-  const result = classifyWorkspaceTarget({ tool: "apply_patch", args: { input: "*** Update File: a.txt\n*** Update File: /outside/b.txt\n*** Move to: /elsewhere/c.txt" }, roots: ["/work"], cwd: "/work" });
+  const input = [
+    "*** Begin Patch",
+    "*** Update File: a.txt",
+    "@@",
+    "-old",
+    "+new",
+    "*** Update File: b.txt",
+    "*** Move to: ../elsewhere/c.txt",
+    "@@",
+    "-old",
+    "+new",
+    "*** End Patch",
+  ].join("\n");
+  const result = classifyWorkspaceTarget({ tool: "apply_patch", args: { input }, roots: ["/work"], cwd: "/work" });
   assert.equal(result.kind, SCOPE_KINDS.outsideWorkspace);
-  assert.equal(result.targets.length, 3);
+  assert.deepEqual(result.targets, ["a.txt", "b.txt", "../elsewhere/c.txt"]);
+  assert.deepEqual(result.outside, ["../elsewhere/c.txt"]);
   assert.equal(result.canonical, "unknown");
+});
+
+test("合法的移动补丁：缩进的首个 Update 头仍给出越界源，箭头是路径原文", () => {
+  const input = [
+    "*** Begin Patch",
+    "\t*** Update File: ../old -> literal.txt",
+    "*** Move to: new -> literal.txt",
+    "@@",
+    "-old",
+    "+new",
+    "*** End Patch",
+  ].join("\r\n");
+  const result = classifyWorkspaceTarget({ tool: "apply_patch", args: { input }, roots: ["/work"], cwd: "/work" });
+  assert.equal(result.kind, SCOPE_KINDS.outsideWorkspace);
+  assert.deepEqual(result.targets, ["../old -> literal.txt", "new -> literal.txt"]);
+  assert.deepEqual(result.outside, ["../old -> literal.txt"]);
+});
+
+test("合法的移动补丁：保留路径前导空格，不把缩进的 hunk 上下文当目标", () => {
+  const input = [
+    "*** Begin Patch",
+    "*** Update File: old.txt",
+    "*** Move to:  ../new -> literal.txt",
+    "@@",
+    " *** Update File: ../not-a-target.txt",
+    " *** Move to: ../not-a-destination.txt",
+    "*** End Patch",
+  ].join("\n");
+  const result = classifyWorkspaceTarget({ tool: "apply_patch", args: { input }, roots: ["/work"], cwd: "/work" });
+  assert.equal(result.kind, SCOPE_NONE);
+  assert.deepEqual(result.targets, ["old.txt", " ../new -> literal.txt"]);
+});
+
+test("字面 EOF 包装的尾行不参与范围判定", () => {
+  const input = [
+    "<<'EOF'",
+    "*** Begin Patch",
+    "*** Add File: inside.txt",
+    "+fixture",
+    "*** End Patch",
+    "\t*** Delete File: ../wrapperEOF",
+  ].join("\n");
+  const result = classifyWorkspaceTarget({ tool: "apply_patch", args: { input }, roots: ["/work"], cwd: "/work" });
+  assert.deepEqual(result.targets, ["inside.txt"]);
+  assert.equal(result.kind, SCOPE_NONE);
 });
 
 test("Windows大小写、分隔符与驱动器边界按路径规则处理", () => {

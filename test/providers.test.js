@@ -474,7 +474,7 @@ test("不会拼出 /v1/v1 或 //decisions", () => {
 
 // --------------------------------------- 6. 请求构造不再硬编码服务商
 
-test("请求体对所有 provider 形状一致；模型为空时省略字段", () => {
+test("共用决策端点协议；模型为空时省略字段", () => {
   const provider = resolveProvider({ provider: "custom", customBaseUrl: "https://gw.example.com/v1" });
   const body = buildRequestBody(provider, { state: { a: 1 }, questions: { q: { type: "noul" } }, thinkMode: "never" });
   assert.deepEqual(Object.keys(body).sort(), ["questions", "state", "think_mode"]);
@@ -486,6 +486,31 @@ test("请求体对所有 provider 形状一致；模型为空时省略字段", (
   // 实测端点对 "model": "" 回 400，因此留空必须整段省略。
   const empty = resolveProvider({ provider: "bamboonode", model: "" });
   assert.equal("model" in buildRequestBody(empty, { state: {}, questions: {} }), false);
+});
+
+test("实际决策与测试按钮序列化同一个请求体构造器", () => {
+  const index = readFileSync(new URL("../lib/index.js", import.meta.url), "utf8");
+  assert.match(index, /JSON\.stringify\(\s*buildRequestBody\(provider,\s*\{\s*state:\s*call\.state,/);
+  assert.match(index, /JSON\.stringify\(\s*buildRequestBody\(provider,\s*\{\s*state:\s*\{\s*probe:\s*true,/);
+});
+
+test("只有预设明确不支持才整键省略 think_mode，探测覆盖也不例外", () => {
+  const state = { probe: true };
+  const questions = { alive: { type: "noul" } };
+  for (const id of PROVIDER_IDS) {
+    const provider = resolveProvider({ provider: id, thinkMode: "always" });
+    for (const override of [undefined, "auto", ""]) {
+      const body = buildRequestBody(provider, { state, questions, thinkMode: override });
+      assert.deepEqual(body.state, state);
+      assert.deepEqual(body.questions, questions);
+      assert.equal(body.model, provider.model || undefined);
+      if (PROVIDER_PRESETS[id].thinkModeSupport === "unsupported") {
+        assert.equal(Object.hasOwn(body, "think_mode"), false, id);
+      } else {
+        assert.equal(body.think_mode, normalizeThinkMode(override ?? "always"), id);
+      }
+    }
+  }
 });
 
 test("请求头不随 provider 泄露服务商域名", () => {
