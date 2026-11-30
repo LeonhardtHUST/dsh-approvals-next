@@ -2339,3 +2339,26 @@ test("决策历史树里没有任何用户可读文本退化成等宽字体", as
   const offenders = collectFontFamilies(tree).filter((family) => /mono/i.test(family));
   assert.deepEqual(offenders, [], `决策历史页不该用等宽字体渲染记录，实际：${offenders.join(" | ")}`);
 });
+
+test("V1 result uses the current language and distinguishes candidate from actual host delegation", async () => {
+  for (const lang of ["zh", "en"]) {
+    const fixture = entry({ id: "structured-result", detail: "fixture-legacy-reason", decisionResult: {
+      schemaVersion: 1, phase: "plugin_decision", point: "authorize",
+      reason: { code: "fallback-model-deny", message: { zh: "回退建议拒绝夹具", en: "Fallback recommends denying the fixture" } },
+      decision: { returnedAction: "defer_to_host", candidateAction: "deny" },
+      review: { rationale: { status: "available", text: "The destination is unresolved." } },
+    } });
+    const { text } = await renderDecisions({ lang, slots: { [SLOTS.page]: { entries: [fixture], total: 1 }, [SLOTS.loading]: false, [SLOTS.expanded]: fixture.id } });
+    if (lang === "en") {
+      assert.match(text, /Plugin action: Defer to host; candidate: Deny call/);
+      assert.match(text, /not record host approval evidence/);
+      assert.match(text, /Fallback recommends denying the fixture/);
+      assert.doesNotMatch(text, /回退建议拒绝夹具/);
+    } else {
+      assert.match(text, /插件动作：转交宿主；候选：拒绝调用/);
+      assert.match(text, /回退建议拒绝夹具/);
+    }
+    assert.match(text, /The destination is unresolved\./);
+    assert.match(text, /fixture-legacy-reason/);
+  }
+});
