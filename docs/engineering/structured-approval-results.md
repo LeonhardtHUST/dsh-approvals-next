@@ -1,6 +1,6 @@
 # 结构化审批结果：V1 基础契约
 
-本地 `DecisionResultV1`、调用者 `CallerDecisionReceiptV1`、审批模型 `ReviewerInput` 是三个独立投影。结果和理由不参与授权计算。当前基础提交冻结前两者和公开理由的构造接口，尚未接入监听器、存储或宿主消息；`ReviewerInput`、物理用量及缓存身份的整链冻结是后续门禁。
+本地 `DecisionResultV1`、调用者 `CallerDecisionReceiptV1`、审批模型 `ReviewerInput` 是三个独立投影。结果和理由不参与授权计算。当前切片冻结前两者和公开理由的构造接口，并把本地结果以加性字段接入插件裁决／已关联宿主结果的审计，以及设置开启时的会话明细；未接入宿主模型消息。`ReviewerInput`、物理用量及缓存身份的整链冻结是后续门禁。
 
 ## 构造与接线边界
 

@@ -52,13 +52,13 @@ const fixture = `
   process.on('beforeExit', () => assert.equal(fetches, 0));
 `;
 
-test("guard telemetry persists correlated, redacted decision/result pairs without double-counting", async () => {
+for (const detailsEnabled of [false, true]) test(`guard result round-trips without double counting (details ${detailsEnabled ? "on" : "off"})`, async () => {
   const home = await mkdtemp(join(tmpdir(), "de-audit-persist-"));
   try {
     const data = join(home, "plugins", "dsh-decision-engine");
     await mkdir(data, { recursive: true });
     await writeFile(join(data, "config.yml"), [
-      "enabled: true", "serverProvider: false", "guardPolicyMode: enforce", "pointAuthorize: enforce", "decisionsTabEnabled: false", "",
+      "enabled: true", "serverProvider: false", "guardPolicyMode: enforce", "pointAuthorize: enforce", `decisionsTabEnabled: ${detailsEnabled}`, "decisionsSplitMode: single", "",
     ].join("\n"));
     await run(process.execPath, ["--input-type=module", "-e", fixture], {
       cwd: home, timeout: 15000,
@@ -80,12 +80,28 @@ test("guard telemetry persists correlated, redacted decision/result pairs withou
       assert.equal(rows[0].baseAction, callId === "audit-fixture-read" ? "delegate" : "deny");
       assert.equal(rows[0].pluginReturnedAction, callId === "audit-fixture-read" ? "defer_to_host" : "deny");
       assert.equal(rows[1].effectOutcome, outcome);
+      const decisions = rows.map(({ decisionResult }) => decisionResult);
+      assert.deepEqual(decisions.map(({ phase }) => phase), ["plugin_decision", "host_result"]);
+      assert.deepEqual(decisions.map(({ auditId }) => auditId), [rows[0].auditId, rows[0].auditId]);
+      assert.deepEqual(decisions[0].decision, decisions[1].decision);
+      assert.equal(decisions[1].host.effectOutcome, outcome);
+      assert.equal(decisions[1].host.finalAction, "unknown");
       assert.equal(rows[1].hostFinalAction, "unknown");
       assert.equal(rows[1].permission.sandboxMode, "danger-full-access");
       assert.equal(rows[1].permission.requestedMode, requestedMode);
       assert.equal(rows[1].effect.workspaceRootCount, 1);
     }
     assert.equal((await backfillFromTelemetry({ dir: data })).length, 2);
+    const details = join(data, "logs", "decisions.jsonl");
+    if (detailsEnabled) {
+      const detailRaw = await readFile(details, "utf8");
+      assert.doesNotMatch(detailRaw, /private-audit-fixture-/);
+      const detailRows = detailRaw.trim().split("\n").map((line) => JSON.parse(line));
+      assert.equal(detailRows.length, 2);
+      assert.deepEqual(detailRows.map(({ decisionResult }) => decisionResult), entries.filter(({ audit }) => audit.auditPhase === "plugin_decision").map(({ audit }) => audit.decisionResult));
+    } else {
+      await assert.rejects(readFile(details, "utf8"), { code: "ENOENT" });
+    }
   } finally {
     await rm(home, { recursive: true, force: true, maxRetries: 6, retryDelay: 20 });
   }
