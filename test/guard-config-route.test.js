@@ -51,3 +51,14 @@ test("非法Fallback/模式/多行模型标识在写盘前拒绝", () => {
     assert.equal(validateProviderPatch(patch, DEFAULTS).ok, false, JSON.stringify(patch));
   }
 });
+
+test("structured reason switches are updatable through the config route", async () => {
+  const env = fixture();
+  try {
+    const result = await env.request("/api/decision-engine/config", "PUT", { guardCallerReceipt: false, guardReviewActionV2: false });
+    assert.equal(result.status, 200);
+    const text = readFileSync(env.configPath, "utf8");
+    assert.match(text, /guardCallerReceipt: false/);
+    assert.match(text, /guardReviewActionV2: false/);
+  } finally { env.cleanup(); }
+});
