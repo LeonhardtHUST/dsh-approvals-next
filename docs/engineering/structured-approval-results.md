@@ -1,0 +1,26 @@
+# 结构化审批结果：V1 基础契约
+
+本地 `DecisionResultV1`、调用者 `CallerDecisionReceiptV1`、审批模型 `ReviewerInput` 是三个独立投影。结果和理由不参与授权计算。当前基础提交冻结前两者和公开理由的构造接口，尚未接入监听器、存储或宿主消息；`ReviewerInput`、物理用量及缓存身份的整链冻结是后续门禁。
+
+## 构造与接线边界
+
+- [createDecisionResult](../../lib/guard/decision-result.js) 消费规范动作、可信模式和固定原因码。出口必须显式传 `returnedAction`：`defer_to_host` 是插件交回宿主，并非宿主批准；`cancel` 不等于 deny。模型意见是 `review.verdict`，不能反推插件动作。失败只保留白名单阶段、码、HTTP 状态和结束原因；不保留原始异常。
+- `plugin_decision` 仅表达插件证据。`withDecisionHostResult` 保留原裁决，调用方校验 token（旧宿主同一执行对象）、session、call、tool 和原始参数摘要后才传 `identityMatched: true`。没有匹配就不生成关联结果。`execution_guard` 错配或缺审查使用新建的最小拒绝结果、`auditId=null`，不传旧调用事实。不要把执行守卫另计为第三审计阶段。
+- `matched_host_event` 只能来自同会话、满足审查后顺序的匹配原生事件。原生拒绝的文案不归因给用户；无 actor 证据为 `unknown`。现有监听器没有可用的用户备注，`userReason` 为 `null`。`allowed-once`、`reported-success` 和 `reported-error` 都不支持推断 `host.finalAction`。
+- [createCallerReceipt](../../lib/guard/caller-receipt.js) 只在实际动作已知时返回回执。审批策略/通道拒绝的 code 和真实策略 trigger 分层。observe 使用 `authorize-observe-defer-to-host`；候选 deny 不等于实际 deny。普通的回执只含受控字段，自由理由默认不投影；无匹配事件且出口不允许时不发送 `approval`。
+- 恢复码：`stop`、`after_change`、`await_native_approval`、`not_applicable` 是本地重试状态；`stop`、`await_native_approval`、`stop_until_approval_available`、`correct_request`、`check_review_service` 是可发送的下一步。无法容纳完整核心 JSON 时返回 `null`，由调用方保留原合法错误出口，不切断序列化文本。结果、回执和理由硬边界分别为 8 KiB、2 KiB、160 码点且 512 B。
+- [projectPublicRationale](../../lib/guard/explanation.js) 在完整、已受流上限约束的模型理由上检查控制字符、标记、路径、URL、凭据形态和当次调用的已知敏感字面量，再检查大小。超限与敏感均整条省略。模式匹配不是泄露检测的完备保证，敏感字面量不落盘；自由理由不发送给调用模型。
+
+## 安装版宿主预检：DSH / dsh-tools 0.2.2-rc.5
+
+[实际宿主管线验证](../../scripts/verify-host-guard-pipeline.mjs) 的七个隔离场景和注册表对照通过（内存工具与审批替身）。以下判断来自该版 `ToolExecutionPipeline.prepare/complete`、`BatchSettlement.commit` 源码检查，不等于捕获了实际适配器入参：
+
+| 现有出口 | 已确认能力与约束 |
+|---|---|
+| 插件 deny / 执行守卫 deny | `reason` 进入错误内容；`error.info` 独立记到 Session 事件，不传给 `createToolResultMessage`。保留已有 info 机器字段。若最终适配器捕获通过，可用 `formatCallerDenial` 生成单语固定摘要和单一 `DecisionReceiptV1: {…}` 行。每次从结果投影重新生成，不拼接已有 reason。 |
+| ask | `reason` / `displayReason` 进入审批请求；不为回执添加消息。审批后原生拒绝由宿主生成，不能当成插件解释。 |
+| cancel | 宿主生成原有中止结果，不承载插件自定义回执。 |
+| delegate / observe | 保持走 host next，不为投影附加消息。 |
+| 宿主提前拒绝 | 某些 `final-result` 路径跳过 `post-execute`；保留原生行为，不声明全覆盖、不修改宿主程序。 |
+
+T30 必须用对应交付 SHA 的新产物，捕获实际适配器前完整消息；目前未执行。默认未开启回执发送或新模型提示词。
