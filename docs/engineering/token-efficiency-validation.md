@@ -6,13 +6,25 @@
 
 - **P0 仓库实现**：字面文档误拒、加性结构化审计、审批参数尾部恢复、无效授权回答不进 exact cache、热禁用与旧代次隔离、物理请求采样。字面 Bash `cat` 仍是待审写入，不能据此证明解释器代码、组合命令或写入权限安全。
 - **宿主证据**：[真实安装版管线探针](../../scripts/verify-host-guard-pipeline.mjs)在 `dsh-tools` 0.2.2-rc.5 用内存工具和审批后端驱动真实 `prepare/dispatch/complete` 与 `executeToolBatch`。插件 deny 的固定回执进入宿主 `tool/result.message.content`，旧错误字段仍在 `error`；原生拒绝和成功工具结果没有插件回执。真实安装版 `LlmRuntime` 驱动捕获适配器，三种分支在适配器入口保持完整；夹具直接把上述宿主消息喂给 runtime，尚未验证现用 AgentLoop 的会话重放或生产适配器，T30 整链待部署验收。
-- **候选**：`guardCallerReceipt`、`guardReviewActionV2`、`routeSameEventReuse`、`dedupePointEvidence` 均默认 `false`。Guardian 继续使用 exact 模型 ID 和原提示，解析后的可公开拒绝理由只入本地。四问 v3 与分层 wire 投影仅用于离线实验；[in-flight 评分共享原语](../../lib/in-flight.js)未接入 live，不共享 grant、执行、审计或批准。开关不是权限授权接口。
+- **默认开启**：`guardCallerReceipt`、`guardReviewActionV2`（普通回退模型请求 `{action, 可选一句公开理由}`，`codex-auto-review` 仍走自己的 outcome 协议）。其余实验开关 `routeSameEventReuse`、`dedupePointEvidence` 默认 `false`，`in-flight` 未接线。三个新开关都可用配置接口关闭。Guardian 继续使用 exact 模型 ID 和原提示，解析后的可公开拒绝理由只入本地。四问 v3 与分层 wire 投影仅用于离线实验；[in-flight 评分共享原语](../../lib/in-flight.js)未接入 live，不共享 grant、执行、审计或批准。开关不是权限授权接口。
 
 ## 本机安装与激活状态（2026-11-30）
 
 已用 `scripts/install-dev.mjs --profile web` 把本分支打包安装到现用 web profile：版本 `1.17.1+e5e3cf8.261130140135`，profile `node_modules` 内 `lib` 树哈希与仓库一致，`dsh.profile.bundles` 仍含该包；对**已安装** listener 重跑宿主管线与[七项优化门禁](../../scripts/verify-optimization-gates.mjs)均通过。安装前整目录备份在 `/tmp/dsh-approval-backup-1796047289/`（含 `profile-package.json`）。
 
 **运行进程仍是旧构建**：安装后写入的守卫遥测 `pluginVersion` 仍为 `1.17.1`，说明 DSH web 进程没有热重载插件模块；同一进程里的插件 HTTP 路由（`/api/decision-engine/*`）与插件管理页列表均在 5 秒内无响应，因此界面里的「禁用→启用」也无法完成。已按同一配置文件完成等效操作并回读：`enabled` 先 `false` 后 `true`，`pointAuthorize` 由 `observe` 改为 `enforce`。**要让新构建生效必须重启 DSH web 进程**；重启前不要据上述配置变化宣称修复已在线上生效。
+
+## 真实运行观察（2026-11-30，安装版 + 现用路由）
+
+重启后运行进程版本为 `1.17.1+e5e3cf8.261130140135`，守卫遥测与用量账都带新字段。统计到一个工作窗口内的真实模型调用：
+
+- 物理请求 216 次（主分类 213、回退 3）；215 次正常结束，1 次回退超时 19,998 ms。
+- API 报数输入 token 合计 198,562（均值约 920/次）；输出 token 缺失 214 次、输入缺失 1 次——决策端点不返回 output，因此**输出侧只有未知，没有换算成 0**。
+- 裁决分布：本地安全快路径 17、主模型低风险放行 15、档位放行 6、只读契约放行 4、策略拒绝 1（我故意触发的破坏性探针）。没有观察到误拦正常读写/测试命令的样本。
+
+调用者侧回执已在线生效：策略拒绝返回固定双语原因 + 单行 `DecisionReceiptV1`（`code`、`trigger`、`next`）；此前被拦的复合写命令在新构建下正常放行。
+
+**这些是单窗口、单路由的小样本**，只能说明链路和计量真实可用，不能当作质量结论；误拒率、held-out 与配对实验仍未跑。
 
 ## 重跑
 
