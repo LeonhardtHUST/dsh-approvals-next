@@ -69,7 +69,11 @@ for (const scenario of unavailableCases) {
       assert.equal(decision.kind, "deny");
       assert.equal(decision.info.code, scenario.code);
       assert.equal(decision.info.reason, scenario.reason);
-      assert.match(decision.reason, /停止重复调用/);
+      assert.match(decision.reason, /^[^\n]*停止重复调用/);
+      assert.match(decision.reason, /DecisionReceiptV1: \{/);
+      assert.deepEqual(JSON.parse(decision.reason.split("DecisionReceiptV1: ")[1]), {
+        v: 1, action: "deny", code: scenario.reason, trigger: "destructive-operation-requires-approval", next: "stop_until_approval_available",
+      });
       assert.match(decision.reason, /Stop retrying/);
       assert.match(decision.reason, /聊天中的同意/);
       assert.match(decision.reason, /Do not change commands to bypass/);
@@ -185,7 +189,8 @@ test("拒绝、取消、通道不可用给出不同的模型可见原因，错�
     const pending = fixture.guard(exec);
     assert.equal(pending.info.code, "DECISION_ENGINE_MANDATORY_DENY");
     assert.equal(pending.info.approvalOutcome, "unknown");
-    assert.equal(pending.reason, approvalDeniedMessage("unknown").reason);
+    assert.ok(pending.reason.startsWith(`${approvalDeniedMessage("unknown").reason}\n`), pending.reason);
+    assert.match(pending.reason, /DecisionReceiptV1: /);
     const seen = new Set([pending.reason]);
     for (const [index, outcome] of ["rejected", "cancelled", "unavailable"].entries()) {
       const id = `native-${outcome}`;
@@ -196,7 +201,8 @@ test("拒绝、取消、通道不可用给出不同的模型可见原因，错�
       const denied = fixture.guard(exec);
       assert.equal(denied.info.code, "DECISION_ENGINE_MANDATORY_DENY");
       assert.equal(denied.info.approvalOutcome, outcome);
-      assert.equal(denied.reason, approvalDeniedMessage(outcome).reason);
+      assert.ok(denied.reason.startsWith(approvalDeniedMessage(outcome).reason), denied.reason);
+      assert.match(denied.reason, /DecisionReceiptV1: /);
       seen.add(denied.reason);
     }
     assert.equal(seen.size, 4, "四种结局不能共用同一句话");

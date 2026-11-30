@@ -42,11 +42,13 @@ await gate("reason protocol v2 opt-in with public filtering", async () => {
     } };
     return reviewWithFallback({ config: { guardFallback: "model", guardFallbackProvider: "p", guardFallbackModel: "m", ...config }, llm, state: {}, argumentEvidence: evidence });
   };
-  const v1 = await run({}, '{"action":"deny","rationale":"fixture"}');
-  assert.equal(v1.failure.code, "INVALID_SCHEMA");
-  const exposed = await run({ guardReviewActionV2: true }, '{"action":"deny","rationale":"The destination is unresolved."}');
+  const legacy = await run({ guardReviewActionV2: false }, '{"action":"deny","rationale":"fixture"}');
+  assert.equal(legacy.failure.code, "INVALID_SCHEMA");
+  const structured = await run({}, '{"action":"deny","rationale":"The destination is unresolved."}');
+  assert.equal(structured.review.rationale.status, "available");
+  const exposed = await run({}, '{"action":"deny","rationale":"The destination is unresolved."}');
   assert.equal(exposed.review.rationale.status, "available");
-  const sensitive = await run({ guardReviewActionV2: true }, '{"action":"deny","rationale":"Observed fixture-secret-value in the request."}');
+  const sensitive = await run({}, '{"action":"deny","rationale":"Observed fixture-secret-value in the request."}');
   assert.equal(sensitive.review.rationale.status, "omitted_sensitive");
   assert.match(guardReviewProtocol({ model: "codex-auto-review" }, { actionV2: true }).system, /outcome/);
 });
