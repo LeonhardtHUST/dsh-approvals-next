@@ -466,6 +466,8 @@ guardCallerReceipt: true
 # 原生审批未启用（never）而强制规则要求批准时，用宿主「提问」界面直接征询用户；
 # 回答来自界面而不是聊天文本，只授权本次调用。
 guardConsentSurvey: true
+# 确认卡片里的「本会话总是允许」会写入会话级白名单（仅工具+参数签名，与上下文无关）。
+guardSessionAllowlist: true
 
 # 安全档位（tolerance）：只调整**软性审查**多频繁地升级为询问。
 #   autonomous 不问  软性询问不弹窗、不按比例；权限强制的人工批准与拒绝照旧

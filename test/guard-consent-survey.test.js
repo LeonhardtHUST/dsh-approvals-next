@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { requestConsent, CONSENT_APPROVE, CONSENT_REJECT } from "../lib/guard/consent.js";
+import { requestConsent, CONSENT_APPROVE, CONSENT_REJECT, CONSENT_ALWAYS } from "../lib/guard/consent.js";
 import { createGuardFixture } from "./helpers/guard-fixture.js";
 
 const destructive = { command: "rm -rf /tmp/fixture-survey-only", description: "fixture destructive command" };
@@ -14,8 +14,8 @@ test("consent question is a single approval intent with the real call detail", a
   assert.equal(asked.questions.length, 1);
   const q = asked.questions[0];
   assert.equal(q.intent.kind, "approval");
-  assert.equal(q.options.length, 2);
-  assert.deepEqual(q.options.map((o) => o.label), [CONSENT_APPROVE, CONSENT_REJECT]);
+  assert.equal(q.options.length, 3);
+  assert.deepEqual(q.options.map((o) => o.label), [CONSENT_APPROVE, CONSENT_REJECT, CONSENT_ALWAYS]);
   assert.match(q.detail, /rm -rf \/tmp\/x/);
   assert.match(q.detail, /destructive-operation-requires-approval/);
 });
@@ -66,5 +66,24 @@ test("without the survey switch the policy denial is unchanged", async () => {
     assert.equal(decision.info.reason, "approval-policy-never");
     assert.equal(fixture.records[0].audit.consent, undefined);
     assert.equal(fixture.sideEffects, 0);
+  } finally { await fixture.cleanup(); }
+});
+
+test("an ask without a usable native channel can still be authorized by the card", async () => {
+  const fixture = await createGuardFixture({ approval: "ask", userQuestions: async () => ({ answers: [{ selected: [CONSENT_APPROVE] }] }) });
+  try {
+    const { decision } = await fixture.run("pwsh", destructive);
+    assert.equal(decision.kind, "allow");
+    assert.equal(fixture.records[0].audit.consent, "approved");
+    assert.equal(fixture.records[0].audit.reasonCode, "plugin-survey-approved");
+  } finally { await fixture.cleanup(); }
+});
+
+test("when the card cannot be shown the original ask is preserved", async () => {
+  const fixture = await createGuardFixture({ approval: "ask" });
+  try {
+    const { decision } = await fixture.run("pwsh", destructive);
+    assert.equal(decision.kind, "ask");
+    assert.equal(fixture.records[0].audit.consent, "unavailable");
   } finally { await fixture.cleanup(); }
 });

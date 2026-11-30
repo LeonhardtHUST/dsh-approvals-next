@@ -69,5 +69,6 @@ vp exec node scripts/verify-optimization-gates.mjs "$installed_plugin_dir"
 - 回答从宿主 UI 回传，**不经过聊天文本**；批准只对本次调用生效（不落库、不做长期放行），审计记录 `consent: approved|rejected|unavailable`。批准后仍交宿主沙箱执行，不产生额外权限。
 - 拿不到提问服务、用户取消、回答形状不符一律按不可用处理，退回原来的 deny；不把「没问成」当成放行。
 - 默认开启，可用 `guardConsentSurvey: false` 关闭。
+- 卡片第三个选项「本会话总是允许」写入**会话级白名单**：键是「工具 + 归一化参数签名」（shell 用命令文本、其它工具用参数哈希），**不含任何上下文**，因此摘要压缩、上下文膨胀或换措辞都不会让旧批准失效。白名单只对 `requires_approval` 生效，宿主硬拒绝、无效权限请求、模型拒绝都不受影响；命中后仍走宿主沙箱与执行守卫。条目默认 30 天过期，可在设置页/接口按条或按会话删除（`GET|DELETE /api/decision-engine/allowlist`）。
 
 这条路径替代的正是「让用户去改审批策略、再重试」的来回：用户在一次卡片里决定，执行继续或停止。回归见 `test/guard-consent-survey.test.js`。
