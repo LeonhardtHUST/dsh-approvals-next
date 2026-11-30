@@ -12,7 +12,9 @@
 
 已用 `scripts/install-dev.mjs --profile web` 把本分支打包安装到现用 web profile：版本 `1.17.1+e5e3cf8.261130140135`，profile `node_modules` 内 `lib` 树哈希与仓库一致，`dsh.profile.bundles` 仍含该包；对**已安装** listener 重跑宿主管线与[七项优化门禁](../../scripts/verify-optimization-gates.mjs)均通过。安装前整目录备份在 `/tmp/dsh-approval-backup-1796047289/`（含 `profile-package.json`）。
 
-**运行进程仍是旧构建**：安装后写入的守卫遥测 `pluginVersion` 仍为 `1.17.1`，说明 DSH web 进程没有热重载插件模块；同一进程里的插件 HTTP 路由（`/api/decision-engine/*`）与插件管理页列表均在 5 秒内无响应，因此界面里的「禁用→启用」也无法完成。已按同一配置文件完成等效操作并回读：`enabled` 先 `false` 后 `true`，`pointAuthorize` 由 `observe` 改为 `enforce`。**要让新构建生效必须重启 DSH web 进程**；重启前不要据上述配置变化宣称修复已在线上生效。
+**插件管理页的禁用→启用会重新加载模块（2026-11-30 实测）**：用户手动切换后，运行进程立刻接受只在最新构建里存在的配置键，拒绝文案也变成新格式，证明该路径能热加载 `lib`。此前记录的「运行进程仍是旧构建」只适用于没有执行这一步的时候。
+
+**旧构建时的记录**：安装后写入的守卫遥测 `pluginVersion` 曾为 `1.17.1`，说明 DSH web 进程没有热重载插件模块；同一进程里的插件 HTTP 路由（`/api/decision-engine/*`）与插件管理页列表均在 5 秒内无响应，因此界面里的「禁用→启用」也无法完成。已按同一配置文件完成等效操作并回读：`enabled` 先 `false` 后 `true`，`pointAuthorize` 由 `observe` 改为 `enforce`。**要让新构建生效必须重启 DSH web 进程**；重启前不要据上述配置变化宣称修复已在线上生效。
 
 ## 真实运行观察（2026-11-30，安装版 + 现用路由）
 
@@ -53,3 +55,7 @@ vp exec node scripts/verify-optimization-gates.mjs "$installed_plugin_dir"
 当前工具层没有可同时核验并显式派发 `provider/model/effort` 的 worker 路径；现用 `dsh-opencode-go` 查询为 0.4.9，与计划审计的 0.5.2 不符。D01–D03、D06–D07 不报通过；没有启动盲派发、付费对照或假造成本。设定实际派发预算和独立 worker 后，按确切交付 SHA 审查安全、并发、旧记录和展示；本地实现者验证不是独立签字。
 
 需要回滚实验时将各项可选开关设回 `false`；停用新模块可以按签名提交分段回退，旧审计钩子和错误码兼容保留。禁止为了避免误报而全局取消审查、对全部 here-doc 放行或自动重放已拒绝命令。
+
+## 版本戳在热重载后过期（已修）
+
+`plugin-meta.js` 原来在模块首次加载时把版本读成常量；宿主做插件热重载时会复用这个已缓存的模块，于是遥测里的 `pluginVersion` 一直停在重载前的值——按遥测核对「新版是否在跑」会得出错误结论。现在按 `package.json` 的 mtime 记忆化读取，热重载后新记录立即带上新版本。回归见 `test/plugin-meta.test.js`。
