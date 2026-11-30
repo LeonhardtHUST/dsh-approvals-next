@@ -59,3 +59,15 @@ vp exec node scripts/verify-optimization-gates.mjs "$installed_plugin_dir"
 ## 版本戳在热重载后过期（已修）
 
 `plugin-meta.js` 原来在模块首次加载时把版本读成常量；宿主做插件热重载时会复用这个已缓存的模块，于是遥测里的 `pluginVersion` 一直停在重载前的值——按遥测核对「新版是否在跑」会得出错误结论。现在按 `package.json` 的 mtime 记忆化读取，热重载后新记录立即带上新版本。回归见 `test/plugin-meta.test.js`。
+
+## 插件自有确认卡片（`guardConsentSurvey`）
+
+宿主原生审批被关掉（`approvalPolicy=never`）并不等于用户不能授权：宿主本身提供 `ctx.userQuestions`（UI 承载的提问服务），插件可以自己发起一张**审批语义**的确认卡片。实现见 `lib/guard/consent.js`：
+
+- 只在「强制规则要求批准、但原生审批策略为 never 或通道不可用」时触发；模型拒绝、审查失败、超时**不**走这条路，避免把安全结论变成可绕过的同意书。
+- 卡片由插件服务端生成，展示工具、真实参数预览、工作目录、沙箱、触发规则与原因；选项固定为「批准本次调用 / 拒绝本次调用」，声明 `intent.kind = "approval"`，宿主据此渲染成审批形态。
+- 回答从宿主 UI 回传，**不经过聊天文本**；批准只对本次调用生效（不落库、不做长期放行），审计记录 `consent: approved|rejected|unavailable`。批准后仍交宿主沙箱执行，不产生额外权限。
+- 拿不到提问服务、用户取消、回答形状不符一律按不可用处理，退回原来的 deny；不把「没问成」当成放行。
+- 默认开启，可用 `guardConsentSurvey: false` 关闭。
+
+这条路径替代的正是「让用户去改审批策略、再重试」的来回：用户在一次卡片里决定，执行继续或停止。回归见 `test/guard-consent-survey.test.js`。

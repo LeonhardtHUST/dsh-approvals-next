@@ -1,0 +1,70 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { requestConsent, CONSENT_APPROVE, CONSENT_REJECT } from "../lib/guard/consent.js";
+import { createGuardFixture } from "./helpers/guard-fixture.js";
+
+const destructive = { command: "rm -rf /tmp/fixture-survey-only", description: "fixture destructive command" };
+const execOf = (over = {}) => ({ name: "pwsh", arguments: { command: "rm -rf /tmp/x" }, callId: "c1", agent: { id: "a", session: { id: "s" } }, signal: new AbortController().signal, ...over });
+
+test("consent question is a single approval intent with the real call detail", async () => {
+  let asked;
+  const ctx = { get: () => ({ async ask(request) { asked = request; return { answers: [{ id: "decision-engine-consent", selected: [CONSENT_APPROVE] }] }; } }) };
+  const status = await requestConsent({ ctx, exec: execOf(), mandatory: { reasonCodes: ["destructive-operation-requires-approval"] }, reason: "approval-policy-never" });
+  assert.equal(status, "approved");
+  assert.equal(asked.questions.length, 1);
+  const q = asked.questions[0];
+  assert.equal(q.intent.kind, "approval");
+  assert.equal(q.options.length, 2);
+  assert.deepEqual(q.options.map((o) => o.label), [CONSENT_APPROVE, CONSENT_REJECT]);
+  assert.match(q.detail, /rm -rf \/tmp\/x/);
+  assert.match(q.detail, /destructive-operation-requires-approval/);
+});
+
+test("reject, missing service, aborted signal and unexpected answers never approve", async () => {
+  const reject = { get: () => ({ ask: async () => ({ answers: [{ selected: [CONSENT_REJECT] }] }) }) };
+  assert.equal(await requestConsent({ ctx: reject, exec: execOf(), mandatory: {}, reason: "approval-policy-never" }), "rejected");
+  assert.equal(await requestConsent({ ctx: { get: () => undefined }, exec: execOf(), mandatory: {}, reason: "approval-policy-never" }), "unavailable");
+  assert.equal(await requestConsent({ ctx: reject, exec: execOf({ agent: undefined }), mandatory: {}, reason: "approval-policy-never" }), "unavailable");
+  const aborted = new AbortController(); aborted.abort();
+  assert.equal(await requestConsent({ ctx: reject, exec: execOf({ signal: aborted.signal }), mandatory: {}, reason: "approval-policy-never" }), "unavailable");
+  const empty = { get: () => ({ ask: async () => ({ answers: [] }) }) };
+  assert.equal(await requestConsent({ ctx: empty, exec: execOf(), mandatory: {}, reason: "approval-policy-never" }), "unavailable");
+  const throwing = { get: () => ({ ask: async () => { throw new Error("fixture"); } }) };
+  assert.equal(await requestConsent({ ctx: throwing, exec: execOf(), mandatory: {}, reason: "approval-policy-never" }), "unavailable");
+});
+
+test("a policy denial can be authorized by the human through the survey, once", async () => {
+  const fixture = await createGuardFixture({ approval: "never", userQuestions: async () => ({ answers: [{ id: "decision-engine-consent", selected: [CONSENT_APPROVE] }] }) });
+  try {
+    const { decision } = await fixture.run("pwsh", destructive);
+    assert.equal(decision.kind, "allow");
+    const audit = fixture.records[0].audit;
+    assert.equal(audit.reasonCode, "plugin-survey-approved");
+    assert.equal(audit.consent, "approved");
+    assert.equal(audit.pluginReturnedAction, "defer_to_host");
+    assert.equal(fixture.modelCalls, 0);
+    assert.equal(fixture.sideEffects, 1);
+  } finally { await fixture.cleanup(); }
+});
+
+test("a survey rejection stays a denial with its own code", async () => {
+  const fixture = await createGuardFixture({ approval: "never", userQuestions: async () => ({ answers: [{ id: "decision-engine-consent", selected: [CONSENT_REJECT] }] }) });
+  try {
+    const { decision } = await fixture.run("pwsh", destructive);
+    assert.equal(decision.kind, "deny");
+    assert.equal(decision.info.reason, "plugin-survey-rejected");
+    assert.equal(fixture.records[0].audit.consent, "rejected");
+    assert.equal(fixture.sideEffects, 0);
+  } finally { await fixture.cleanup(); }
+});
+
+test("without the survey switch the policy denial is unchanged", async () => {
+  const fixture = await createGuardFixture({ approval: "never", config: { guardConsentSurvey: false }, userQuestions: async () => ({ answers: [{ selected: [CONSENT_APPROVE] }] }) });
+  try {
+    const { decision } = await fixture.run("pwsh", destructive);
+    assert.equal(decision.kind, "deny");
+    assert.equal(decision.info.reason, "approval-policy-never");
+    assert.equal(fixture.records[0].audit.consent, undefined);
+    assert.equal(fixture.sideEffects, 0);
+  } finally { await fixture.cleanup(); }
+});

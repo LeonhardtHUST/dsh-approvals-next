@@ -24,6 +24,7 @@ export async function createGuardFixture(options = {}) {
     tools: { guard(callback) { monotonicGuard = callback; return () => {}; } },
     permissionPresets: { current: () => options.preset ?? "auto", resolve: () => ({ sandbox: options.sandbox ?? "workspace-write", approval: options.approval ?? "ask" }) },
     approval: { overrideOf: () => options.approval ?? "ask", request: async () => "unavailable" },
+    ...(options.userQuestions === undefined ? {} : { userQuestions: { ask: options.userQuestions } }),
     sandboxPolicy: { resolve: () => ({ mode: options.sandbox ?? "workspace-write", workspaceRoot: root, additionalWritableRoots: [] }) },
     fs: { resolve: async (path, opts) => ({ path: resolve(opts?.cwd ?? root, path) }), contains: (base, target) => { const child = relative(base.path, target.path); return child === "" || (!child.startsWith("..") && !isAbsolute(child)); } },
     agents: { get: (id) => id === "reviewer-fixture" ? { id, session: { id } } : undefined },

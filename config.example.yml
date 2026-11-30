@@ -463,6 +463,9 @@ guardReviewActionV2: true
 # 插件拒绝时在既有错误出口附加结构化短回执（动作/原因码/下一步/可公开理由）。
 # 已按安装版宿主验证可承载；旧消费者只用 reason 文案时仍可读。设为 false 可关闭。
 guardCallerReceipt: true
+# 原生审批未启用（never）而强制规则要求批准时，用宿主「提问」界面直接征询用户；
+# 回答来自界面而不是聊天文本，只授权本次调用。
+guardConsentSurvey: true
 
 # 安全档位（tolerance）：只调整**软性审查**多频繁地升级为询问。
 #   autonomous 不问  软性询问不弹窗、不按比例；权限强制的人工批准与拒绝照旧
