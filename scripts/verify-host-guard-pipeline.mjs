@@ -9,11 +9,11 @@ import { pathToFileURL } from "node:url";
 
 const [pipelinePath, listenerPath] = process.argv.slice(2);
 assert.ok(pipelinePath, "pass the installed dsh-tools pipeline module path");
-const { ToolExecutionPipeline } = await import(pathToFileURL(resolve(pipelinePath)).href);
+const { ToolExecutionPipeline, executeToolBatch } = await import(pathToFileURL(resolve(pipelinePath)).href);
 const { mountGuard } = await import(listenerPath
   ? pathToFileURL(resolve(listenerPath)).href : new URL("../lib/guard/listener.js", import.meta.url));
 
-function fixture({ mode = "danger-full-access", approval = "never", guardEnabled = true, rejectRead = false } = {}) {
+function fixture({ mode = "danger-full-access", approval = "never", guardEnabled = true, rejectRead = false, receipt = false } = {}) {
   const hooks = new Map();
   const audits = [], events = [], dispatched = [], requests = [];
   const workspace = "/virtual-workspace";
@@ -55,16 +55,23 @@ function fixture({ mode = "danger-full-access", approval = "never", guardEnabled
     events: { dispatch: (_method, [, name]) => hooks.has(name) ? [hooks.get(name)] : [] },
     logger: { warn(message) { assert.fail(message); } },
   };
-  const agent = { id: "fixture-session", session: { id: "fixture-session", header: { cwd: workspace }, snapshotEvents: () => events } };
+  const messages = [];
+  const agent = { id: "fixture-session", session: { id: "fixture-session", header: { cwd: workspace }, snapshotEvents: () => events,
+    append(type, data) { messages.push({ type, data }); return { seq: messages.length }; },
+  } };
   const pipeline = new ToolExecutionPipeline(ctx, rejectRead ? {
     reject: (name) => name === "list_agents" ? new Error("fixture host pre-dispatch rejection") : undefined,
   } : {});
   if (guardEnabled) mountGuard(ctx, {
-    getConfig: () => ({ enabled: true, guardPolicyMode: "enforce" }), reloadOwnConfig: async () => {},
+    getConfig: () => ({ enabled: true, guardPolicyMode: "enforce", guardCallerReceipt: receipt }), reloadOwnConfig: async () => {},
     effectivePointModes: () => ({ authorize: "enforce" }), client: {},
     logDecision: async ({ audit }) => audits.push(audit), recordGuardDetail() {},
   });
-  return { audits, dispatched, requests, async run(name, args) {
+  return { audits, dispatched, requests, messages, async batch(name, args) {
+    await executeToolBatch({ calls: [{ id: "fixture-call", name, arguments: JSON.stringify(args) }],
+      agent, signal: new AbortController().signal, log: { turn: 1, step: 1 } }, pipeline, () => 1);
+    return messages.find(({ type }) => type === "tool/result")?.data;
+  }, async run(name, args) {
     const prepared = await pipeline.prepare({ agent, name, arguments: args, callId: "fixture-call", signal: new AbortController().signal });
     const outcome = prepared.kind === "dispatch" ? await pipeline.dispatch(prepared.exec) : prepared;
     return pipeline.complete(prepared.exec, outcome);
@@ -112,6 +119,32 @@ assert.equal(ask.audits[0].pluginReturnedAction, "ask");
 assert.equal(ask.audits[1].hostApprovalStatus, "rejected");
 assert.equal(ask.audits[1].hostFinalAction, "unknown");
 
+// Check the actual installed host's message builder, not just plugin info.
+const wire = fixture({ mode: "workspace-write", receipt: true });
+const pluginDenied = await wire.batch("write", { ...write, sandbox_permissions: "danger-full-access" });
+assert.equal(pluginDenied.error.code, "DECISION_ENGINE_APPROVAL_DISABLED");
+assert.equal(pluginDenied.message.role, "tool");
+assert.equal(pluginDenied.message.isError, true);
+assert.notEqual(pluginDenied.message.content[0].text, undefined);
+const wireText = pluginDenied.message.content[0].text;
+assert.equal(wireText.split("DecisionReceiptV1:").length, 2);
+const decoded = JSON.parse(wireText.split("DecisionReceiptV1: ")[1]);
+assert.deepEqual(decoded, { v: 1, action: "deny", code: "approval-policy-never", trigger: "privilege-change-requires-approval", next: "stop_until_approval_available" });
+assert.equal(pluginDenied.message.error, undefined);
+assert.deepEqual(wire.dispatched, []);
+
+const nativeWire = fixture({ mode: "workspace-write", approval: "ask", receipt: true });
+const nativeDenied = await nativeWire.batch("write", { ...write, sandbox_permissions: "danger-full-access" });
+assert.equal(nativeDenied.error.code, "APPROVAL_REJECTED");
+assert.equal(nativeDenied.message.isError, true);
+assert.doesNotMatch(nativeDenied.message.content[0].text, /DecisionReceiptV1:/);
+assert.deepEqual(nativeWire.dispatched, []);
+const successWire = fixture({ receipt: true });
+const delegated = await successWire.batch("list_agents", {});
+assert.equal(delegated.message.isError, false);
+assert.doesNotMatch(JSON.stringify(delegated.message), /DecisionReceiptV1:/);
+assert.deepEqual(successWire.dispatched, ["list_agents"]);
+
 // A host rejection before pre-execute must not produce a plugin decision row.
 const hostDenied = fixture({ rejectRead: true });
 assert.equal((await hostDenied.run("list_agents", {})).isError, true);
@@ -156,4 +189,4 @@ try {
   fiber.dispose();
 }
 
-console.log("Host pipeline: 7 scenarios and scoped registry contrast passed; no real side effects or model requests");
+console.log("Host pipeline: 10 scenarios and scoped registry contrast passed; no real side effects or model requests");

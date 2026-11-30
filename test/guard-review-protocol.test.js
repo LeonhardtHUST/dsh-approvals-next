@@ -127,3 +127,18 @@ test("guardReviewProtocol 的 system/parse 与独立 API 一致，且失败不�
   assert.throws(() => protocol.parse('{"action":"allow"}'), (error) => error instanceof GuardProtocolError && error.code === "INVALID_SCHEMA");
   assert.throws(() => protocol.parse('{"outcome":"allow"} trailing'), (error) => error instanceof GuardProtocolError && error.code === "INVALID_JSON");
 });
+
+test("action-v2 is opt-in, preserves the old answer and rejects extra fields", () => {
+  const legacy = guardReviewProtocol(plain);
+  const v2 = guardReviewProtocol(plain, { actionV2: true });
+  assert.equal(legacy.version, "action-v1");
+  assert.equal(v2.version, "action-v2");
+  assert.match(v2.system, /rationale/);
+  assert.deepEqual(v2.parse('{"action":"deny"}'), { action: "deny" });
+  assert.deepEqual(v2.parse('{"rationale":"The destination is unresolved.","action":"deny"}'), { action: "deny", rationale: "The destination is unresolved." });
+  assert.throws(() => legacy.parse('{"action":"deny","rationale":"fixture"}'), { code: "INVALID_SCHEMA" });
+  for (const invalid of ['{"action":"deny","rationale":null}', '{"action":"deny","outcome":"deny"}', '{"rationale":"fixture"}']) {
+    assert.throws(() => v2.parse(invalid), { code: "INVALID_SCHEMA" });
+  }
+  assert.equal(guardReviewProtocol(codex(), { actionV2: true }).version, "codex-guardian");
+});
