@@ -1,0 +1,36 @@
+# 审批 v3：隔离验证与启用门禁
+
+## 范围和结果口径
+
+起始源 SHA：`fa485d30ef60b1e20334563e9f361ca76e557e32`（1.17.1）。此分支从该 SHA 单独派生，不包含主工作树的未提交改动。保持原九点默认值、原生审批、强制规则和截止时间，不使用现用 profile 做试验。包版本未提升，不是发布产物。
+
+- **P0 仓库实现**：字面文档误拒、加性结构化审计、审批参数尾部恢复、无效授权回答不进 exact cache、热禁用与旧代次隔离、物理请求采样。字面 Bash `cat` 仍是待审写入，不能据此证明解释器代码、组合命令或写入权限安全。
+- **宿主证据**：[真实安装版管线探针](../../scripts/verify-host-guard-pipeline.mjs)在 `dsh-tools` 0.2.2-rc.5 用内存工具和审批后端驱动真实 `prepare/dispatch/complete` 与 `executeToolBatch`。插件 deny 的固定回执进入宿主 `tool/result.message.content`，旧错误字段仍在 `error`；原生拒绝和成功工具结果没有插件回执。真实安装版 `LlmRuntime` 驱动捕获适配器，三种分支在适配器入口保持完整；夹具直接把上述宿主消息喂给 runtime，尚未验证现用 AgentLoop 的会话重放或生产适配器，T30 整链待部署验收。
+- **候选**：`guardCallerReceipt`、`guardReviewActionV2`、`routeSameEventReuse`、`dedupePointEvidence` 均默认 `false`。Guardian 继续使用 exact 模型 ID 和原提示，解析后的可公开拒绝理由只入本地。四问 v3 与分层 wire 投影仅用于离线实验；[in-flight 评分共享原语](../../lib/in-flight.js)未接入 live，不共享 grant、执行、审计或批准。开关不是权限授权接口。
+
+## 重跑
+
+```bash
+vp install --frozen-lockfile
+vp run verify
+vp exec node scripts/verify-guard-scenarios.mjs "$isolated_output/guard"
+vp exec node scripts/eval-guard-review.mjs --dry-run
+vp exec node scripts/eval-guard-review.mjs --offline --output "$isolated_output/approval-offline.json"
+vp exec node scripts/verify-host-guard-pipeline.mjs "$installed_dsh_tools_pipeline" "$candidate_listener"
+```
+
+离线评估见[四臂评测器](../../scripts/eval-guard-review.mjs)。`--help`、`--manifest`、`--dry-run`、`--offline` 均不发请求；`--output` 只创建新文件。96 条虚构工作负载按场景族分离（64 开发 / 32 held-out），A/B 使用重建的旧预览，C/D 使用分层输入；新旧题目绑定真实字段名。相同固定软裁决只验政策和投影，和独立的 96 项工具情景回放不是同一套口径。大致字节比对不能代替 tokenizer、实际 API usage 或完成率；模型样本数是 0，不报告准确性变化或 Token 节省。
+
+真实试验另需已授权测试路由、预算和最终宿主适配器捕获。在同一有效分母分开主模型、回退、实际插件动作和宿主审批；已知严重样本不允许新增误放、held-out 误拒与额外 ask 不得增加、协议完成率不得下降。p95 超过基线 1.05 倍或有效样本不足时保持默认关闭。生成/理解回执的同任务轮数、重复请求和总用量单独评价。
+
+## 计量、兼容和已知缺口
+
+[尝试账](../../lib/usage.js)在实际 fetch/消费流边界分配 `attemptId`，`requestRefs` / `logicalDecisionId` 只作关联。端点切换、重试是不同物理请求，主／回退同一次审批共用逻辑 ID，`host_result` 不增加决策数。API 报数（含真实零）、未知以及计入总量的 input/output 分开；cache/reasoning 是子项，不再次加总。断言按 `dispatchedAt` 左闭右开；本地 SDK/HTTP 交付尝试不证明服务端已收到或已计费。不补造用量。已经丢弃的端点候选响应体没有报数证据，仍记未知。
+
+新账单独存储；统计界面物理计量不可与旧逻辑统计相加。已知失败报数、不重复累计、旧格式回填保留标记由[用量用例](../../test/usage-accounting.test.js)覆盖。摘要最多扫描尾部 16 MiB，截断、写入异常、排队和坏行独立报告。硬退出前未落盘、旧版本无账、服务端隐藏重试及未提供 usage 的计量只有下界；崩溃生命周期与完整混合历史对账仍未关闭。翻译、检索、续轮、委派、压缩的流量和选模工具 schema 曝光未完成端到端量化，不从默认 off 推算收益。
+
+## 独立审查与回滚
+
+当前工具层没有可同时核验并显式派发 `provider/model/effort` 的 worker 路径；现用 `dsh-opencode-go` 查询为 0.4.9，与计划审计的 0.5.2 不符。D01–D03、D06–D07 不报通过；没有启动盲派发、付费对照或假造成本。设定实际派发预算和独立 worker 后，按确切交付 SHA 审查安全、并发、旧记录和展示；本地实现者验证不是独立签字。
+
+需要回滚实验时将各项可选开关设回 `false`；停用新模块可以按签名提交分段回退，旧审计钩子和错误码兼容保留。禁止为了避免误报而全局取消审查、对全部 here-doc 放行或自动重放已拒绝命令。

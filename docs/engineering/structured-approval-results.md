@@ -1,6 +1,6 @@
 # 结构化审批结果：V1 基础契约
 
-本地 `DecisionResultV1`、调用者 `CallerDecisionReceiptV1`、审批模型 `ReviewerInput` 是三个独立投影。结果和理由不参与授权计算。当前切片冻结前两者和公开理由的构造接口，并把本地结果以加性字段接入插件裁决／已关联宿主结果的审计，以及设置开启时的会话明细；未接入宿主模型消息。`ReviewerInput`、物理用量及缓存身份的整链冻结是后续门禁。
+本地 `DecisionResultV1`、调用者 `CallerDecisionReceiptV1`、审批模型 `ReviewerInput` 是三个独立投影。结果和理由不参与授权计算。当前切片冻结前两者和公开理由的构造接口，并把本地结果以加性字段接入插件裁决／已关联宿主结果的审计，以及设置开启时的会话明细；插件拒绝的回执出口已实现为默认关闭的实验；见[验证与启用门禁](token-efficiency-validation.md)。`ReviewerInput`、物理用量及缓存身份的整链冻结是后续门禁。
 
 ## 构造与接线边界
 
@@ -13,7 +13,7 @@
 
 ## 安装版宿主预检：DSH / dsh-tools 0.2.2-rc.5
 
-[实际宿主管线验证](../../scripts/verify-host-guard-pipeline.mjs) 的七个隔离场景和注册表对照通过（内存工具与审批替身）。以下判断来自该版 `ToolExecutionPipeline.prepare/complete`、`BatchSettlement.commit` 源码检查，不等于捕获了实际适配器入参：
+[实际宿主管线验证](../../scripts/verify-host-guard-pipeline.mjs) 的十个隔离场景和注册表对照通过（内存工具与审批替身）。以下判断来自该版 `ToolExecutionPipeline.prepare/complete`、`BatchSettlement.commit` 源码检查，不等于捕获了实际适配器入参：
 
 | 现有出口 | 已确认能力与约束 |
 |---|---|
@@ -23,4 +23,4 @@
 | delegate / observe | 保持走 host next，不为投影附加消息。 |
 | 宿主提前拒绝 | 某些 `final-result` 路径跳过 `post-execute`；保留原生行为，不声明全覆盖、不修改宿主程序。 |
 
-T30 必须用对应交付 SHA 的新产物，捕获实际适配器前完整消息；目前未执行。默认未开启回执发送或新模型提示词。
+已捕获真实宿主 `tool/result.message` 三种分支，并用实际 `LlmRuntime` 和无网络捕获适配器确认入口消息保持完整。AgentLoop 重放及实际现用 profile 仍待验。默认未开启回执发送或新模型提示词。

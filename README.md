@@ -140,3 +140,5 @@ node scripts/install-dev.mjs --dry-run          # 只打印将执行的命令
 ## 许可证
 
 MIT
+
+- [Approval evidence and token accounting: validation and rollout gates](docs/engineering/token-efficiency-validation.md)

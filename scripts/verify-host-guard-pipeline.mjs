@@ -163,6 +163,37 @@ const requireHost = createRequire(pipelineUrl);
 const hostModule = (name) => import(pathToFileURL(requireHost.resolve(name)).href);
 const { Context } = await hostModule("@deepseek-ai/cordis");
 const { createScope } = await hostModule("@deepseek-ai/dsh-scope");
+const { LlmRuntime, LlmAdapter } = await hostModule("@deepseek-ai/dsh-llm");
+// The installed runtime performs its normal model/tool/message projection.
+// The adapter itself only captures the request; no provider IO is possible.
+const isolatedLlm = new Context();
+const llmFiber = isolatedLlm.plugin(LlmRuntime);
+await setImmediate();
+const dispatches = [];
+class CaptureAdapter extends LlmAdapter {
+  async *stream(options) {
+    dispatches.push(options);
+    yield { type: "finish", reason: { kind: "stop" } };
+  }
+}
+const disposeCapture = isolatedLlm.llm.registerAdapter(["fixture-adapter"], new CaptureAdapter());
+await setImmediate();
+try {
+  for (const { message } of [pluginDenied, nativeDenied, delegated]) {
+    const chunks = [];
+    for await (const chunk of isolatedLlm.llm.stream({ provider: "fixture-adapter", model: "capture-only", messages: [message], tools: [],
+      signal: new AbortController().signal })) chunks.push(chunk);
+    assert.deepEqual(chunks.map((chunk) => chunk.reason?.kind), ["stop"], JSON.stringify(chunks));
+    const request = dispatches.at(-1);
+    assert.deepEqual(request.messages[0], message);
+    assert.equal(request.messages.length, 1);
+  }
+  assert.equal(dispatches.length, 3);
+} finally {
+  disposeCapture();
+  await llmFiber.dispose();
+}
+
 const { ToolsService } = await import(new URL("./index.js", pipelineUrl));
 const registry = new Context();
 registry.provide("systemPrompt", { tools() {} });
@@ -189,4 +220,4 @@ try {
   fiber.dispose();
 }
 
-console.log("Host pipeline: 10 scenarios and scoped registry contrast passed; no real side effects or model requests");
+console.log("Host pipeline: 10 scenarios, installed-runtime adapter capture and scoped registry contrast passed; no real side effects or model requests");

@@ -41,6 +41,8 @@ export function verifyPackageFiles(files, manifest) {
     "lib/providers.js", "lib/guard/context.js", "lib/guard/effects.js", "lib/guard/policy.js",
     "lib/guard/advisory.js", "lib/guard/audit.js", "lib/guard/fallback.js", "lib/guard/listener.js",
     "lib/decision-log.js", "lib/decision-store.js",
+    "lib/guard/decision-result.js", "lib/guard/caller-receipt.js", "lib/guard/explanation.js", "lib/guard/review-input.js",
+    "lib/guard/cache-identity.js", "lib/usage.js", "lib/usage-store.js", "lib/in-flight.js",
     "lib/vendor/microcharts-charts.css", "docs/security-revision.md", "docs/releasing.md",
   ];
   for (const name of required) assert.ok(files.has(name), `Missing packed file: ${name}`);

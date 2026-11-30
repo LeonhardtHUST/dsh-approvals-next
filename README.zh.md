@@ -66,3 +66,5 @@
 ## 许可证
 
 MIT
+
+- [审批证据与用量：验证和启用条件](docs/engineering/token-efficiency-validation.md)

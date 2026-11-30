@@ -302,6 +302,9 @@ pointAuthorize: auto
 pointRoute: off
 routeCheapProvider: ""
 routeCheapModel: ""
+# 未经配对评测的其他点位实验，默认保持关闭。
+routeSameEventReuse: false
+dedupePointEvidence: false
 # routeMaxStepsPerTurn: 3
 # routeMaxScore: 0.4        # 能力需求归一化后超过此值就保留强模型
 # routeMechanicalFloor: 0.6 # 「机械步骤」的最低置信

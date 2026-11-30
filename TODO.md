@@ -23,7 +23,7 @@
 
 ## 本轮进行中
 
-- [ ] **结构化审批与 Token 效率 v3（P0）**：长期目标是减少正常开发操作误拦、提供可信短回执和模型用量证据，保持强制授权、原生 grant、取消和 observe。隔离实现分支 `approval-efficiency-v3`，不改现用 profile。[V1 契约与宿主能力预检](docs/engineering/structured-approval-results.md) 已有本地与关联宿主审计；调用模型可见性、计量、输入、缓存、独立审查和最终包未结项。
+- [ ] **结构化审批与 Token 效率 v3（P0）**：长期目标是减少正常开发操作误拦、提供可信短回执和模型用量证据，保持强制授权、原生 grant、取消和 observe。隔离实现分支 `approval-efficiency-v3`，不改现用 profile。[V1 契约与宿主能力预检](docs/engineering/structured-approval-results.md) 已有本地与关联宿主审计；隔离分支已有参数尾部恢复、缓存准入/代次与物理用量；真实适配器、真实模型评测、迁移与并发合并、独立复核和部署未结项。重跑入口及证据边界见[门禁说明](docs/engineering/token-efficiency-validation.md)。
 - [ ] **审批误拦：把字面文档识别为待审写入（P0）**：确认整段关键词扫描会把部分 here-doc 正文当作命令。[候选修复](lib/guard/shell-words.js) 只覆盖独立 Bash `cat` 字面写入，不能把同一命令链中的解释器或后续命令当数据；保持宿主权限和模型审查。独立复核、隔离候选包及真实部署状态分别报告，不因关闭当前策略就标记上线。
 
 - 2026-11-29 [上游可合并性评估](docs/engineering/2026-11-27-upstream-sync/README.md)已更新到 `6e39fb5`，本轮已选择性手工适配 `think_mode`、经宿主解析器证实的移动路径范围缺口，以及设置页/会话页共框四档控件；详见 [本轮记录](docs/engineering/2026-11-29-settings-loading.md#第二阶段隔离-web-验收与上游落地)。匿名上报扩展不采纳，其余建议未改。
