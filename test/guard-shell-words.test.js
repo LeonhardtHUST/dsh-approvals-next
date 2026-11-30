@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { classifyShellWords, shellFamilyOf } from "../lib/guard/shell-words.js";
 import { classifyToolEffect } from "../lib/guard/effects.js";
+import { createGuardFixture } from "./helpers/guard-fixture.js";
 
 const DESCRIPTION = "fixture shell word classification only";
 
@@ -128,5 +129,61 @@ test("real shell hazards keep their effect kind and reason code", () => {
     const effect = effectOf(command, command.startsWith("Get-") ? "pwsh" : "bash");
     assert.equal(effect.kind, kind, command);
     assert.deepEqual(effect.reasonCodes, [reason], command);
+  }
+});
+
+test("standalone Bash literal document stays a write under review, not a destructive command", () => {
+  const body = "The guide cites git clean -fdx as an example only.";
+  for (const header of ["cat > docs/notes.md <<'NOTE'", "cat <<'NOTE' >docs/notes.md"]) {
+    const example = [header, body, "NOTE"].join("\n");
+    assert.equal(words(example).destructive, true, "the generic scanner remains conservative");
+    assert.equal(words(example).uncertain, true);
+    const effect = effectOf(example);
+    assert.equal(effect.kind, "unknown");
+    assert.equal(effect.known, false);
+    assert.equal(effect.highImpact, true);
+    assert.equal(effect.shell.family, "cat");
+    assert.equal(effect.shell.narrowed, true);
+    for (const unknownDialect of ["pwsh", "shell"]) {
+      assert.equal(effectOf(example, unknownDialect).kind, "destructive", unknownDialect);
+    }
+  }
+});
+
+test("literal-body narrowing is unavailable to expansions, interpreters and command chains", () => {
+  const body = " git clean -fdx ";
+  for (const command of [
+    ["cat > notes.md <<NOTE", body, "NOTE"].join("\n"),
+    ["bash > notes.md <<'NOTE'", body, "NOTE"].join("\n"),
+    ["cat <<'NOTE' > notes.md | bash", body, "NOTE"].join("\n"),
+    ["cat > notes.md <<'NOTE' && bash notes.md", body, "NOTE"].join("\n"),
+    ["cat > notes.md <<'NOTE'", "NOTE", body, "NOTE"].join("\n"),
+    ["cat > notes.md <<'NOTE'", body, "NOTE "].join("\n"),
+    ["cat > folder/../notes.md <<'NOTE'", body, "NOTE"].join("\n"),
+  ]) {
+    const effect = effectOf(command);
+    assert.equal(effect.kind, "destructive", command);
+    assert.equal(effect.shell.narrowed, false, command);
+  }
+});
+
+// No shell process executes: the fixture only counts the host continuation.
+test("neutral document avoids false mandatory deny; executable work still requires native approval", async () => {
+  const fixture = await createGuardFixture({ approval: "never", choice: "low", config: { guardFallback: "session" } });
+  try {
+    const body = "This fixture mentions git clean -fdx in prose.";
+    const script = ["cat > notes.md <<'NOTE'", body, "NOTE"].join("\n");
+    const normal = await fixture.run("bash", { command: script });
+    assert.equal(normal.decision.kind, "allow"); // The host continuation, not a grant.
+    assert.equal(fixture.modelCalls, 1);
+    assert.equal(fixture.records[0].audit.mandatory.status, "unknown");
+    assert.equal(fixture.records[0].audit.pluginReturnedAction, "defer_to_host");
+    const executable = await fixture.run("bash", { command: [script, "git clean -fdx"].join("\n") });
+    assert.equal(executable.decision.kind, "deny");
+    assert.equal(executable.decision.info.code, "DECISION_ENGINE_APPROVAL_DISABLED");
+    assert.equal(fixture.modelCalls, 1, "deterministic approval requirement precedes model review");
+    assert.equal(fixture.sideEffects, 1);
+  } finally {
+    await fixture.cleanup();
   }
 });

@@ -23,6 +23,9 @@
 
 ## 本轮进行中
 
+- [ ] **结构化审批与 Token 效率 v3（P0）**：长期目标是减少正常开发操作误拦、提供可信短回执和模型用量证据，保持强制授权、原生 grant、取消和 observe。隔离实现分支 `approval-efficiency-v3`，不改现用 profile。[V1 契约与宿主能力预检](docs/engineering/structured-approval-results.md) 已有本地与关联宿主审计；调用模型可见性、计量、输入、缓存、独立审查和最终包未结项。
+- [ ] **审批误拦：把字面文档识别为待审写入（P0）**：确认整段关键词扫描会把部分 here-doc 正文当作命令。[候选修复](lib/guard/shell-words.js) 只覆盖独立 Bash `cat` 字面写入，不能把同一命令链中的解释器或后续命令当数据；保持宿主权限和模型审查。独立复核、隔离候选包及真实部署状态分别报告，不因关闭当前策略就标记上线。
+
 - 2026-11-29 [上游可合并性评估](docs/engineering/2026-11-27-upstream-sync/README.md)已更新到 `6e39fb5`，本轮已选择性手工适配 `think_mode`、经宿主解析器证实的移动路径范围缺口，以及设置页/会话页共框四档控件；详见 [本轮记录](docs/engineering/2026-11-29-settings-loading.md#第二阶段隔离-web-验收与上游落地)。匿名上报扩展不采纳，其余建议未改。
 - 2026-11-27 上游差异评估（`ea2cd1b..upstream/main`，56 提交 / 136 文件）：结论与建议清单见 [评估汇总](docs/engineering/2026-11-27-upstream-sync/README.md)，分报告 [guard](docs/engineering/2026-11-27-upstream-sync/guard.md)、[features](docs/engineering/2026-11-27-upstream-sync/features.md)、[ui](docs/engineering/2026-11-27-upstream-sync/ui.md)。**没有高危漏修**：7 项上游提交在本分支已具备或不适用；1 处分类器合成样例差异（后续确认单行 `Move File: 源 → 目标` 不是本机宿主语法，真实缺口见上行）；P1 短名单 4–7 项（scope 箭头、think_mode 自洽、删 key 按钮、审核比例分段控件、慢调用报警、草稿派生收敛）。**未合并任何上游代码、未改业务代码、未升版/推送/发布**，批次落地待授权。
 - 2026-11-24 选择性同步上游 2.0 功能（9c7f2e1 / 11134d8 / 2d1e8a0 / 0a04e86+600598b / ea2cd1b / 4bc9199），纳入清单、适配边界与验证见 [DECISIONS.md](DECISIONS.md) 的 DEC-091。当前**未升版**（`package.json` 仍 `1.17.0`）、**未推送**、**未发布**、**未安装本机 profile**；上游站点拆分（425b363）与 2.0 版本号（1b19db5 / 7d7f568）未跟进。待办：独立只读复核、提交与推送授权、是否升版/发布授权。本行与下面 1.16.5 阶段条目是两条独立工作线。
