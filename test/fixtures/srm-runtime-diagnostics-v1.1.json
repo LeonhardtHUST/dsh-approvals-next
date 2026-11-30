@@ -1,0 +1,16 @@
+{
+  "base": { "major": 1, "minor": 1, "enabled": true, "mode": "off", "implementationVersion": "0.1.0-fixture", "generation": "fixture", "providers": [], "evidenceKinds": [] },
+  "runtime": { "integration": "off", "writableRootApi": "present", "fs": "mode-advertised", "shell": "unknown", "enforcement": "unconfirmed", "canGrant": false },
+  "scenarios": [
+    { "name": "both accept advisory semantics", "project": true, "state": "mode-off" },
+    { "name": "legacy receiver", "local": { "minor": 0 }, "state": "mode-off" },
+    { "name": "legacy publisher", "peer": { "minor": 0 }, "state": "mode-off" },
+    { "name": "other major", "peer": { "major": 2 }, "state": "protocol-incompatible" },
+    { "name": "locally disabled", "local": { "enabled": false }, "state": "disabled-locally" },
+    { "name": "peer disabled", "peer": { "enabled": false }, "state": "disabled-by-peer" },
+    { "name": "peer removed", "absent": true, "state": "no-active-peer" },
+    { "name": "grant assertion suppressed", "extension": { "canGrant": true }, "state": "mode-off" },
+    { "name": "enforcement assertion suppressed", "extension": { "enforcement": "verified" }, "state": "mode-off" },
+    { "name": "unknown fields are not projected", "extension": { "directory": "private", "generation": "must-not-leak" }, "project": true, "state": "mode-off" }
+  ]
+}

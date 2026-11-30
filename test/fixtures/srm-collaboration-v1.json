@@ -1,0 +1,30 @@
+{
+  "contract": "srm-de-candidate-v1",
+  "base": {
+    "enabled": true,
+    "mode": "enforce",
+    "major": 1,
+    "minor": 0,
+    "implementationVersion": "0.1.0-dev.0",
+    "generation": "fixture-generation",
+    "providers": ["dsh.job"],
+    "evidenceKinds": ["owner-bound-job"]
+  },
+  "scenarios": [
+    { "case": "absent or stopped", "peerAbsent": true, "expect": "no-active-peer" },
+    { "case": "ready on both sides", "expect": "candidate-only" },
+    { "case": "SRM observe", "local": { "mode": "observe" }, "expect": "observe-only" },
+    { "case": "DE observe", "peer": { "mode": "observe" }, "expect": "observe-only" },
+    { "case": "mode off", "peer": { "mode": "off" }, "expect": "mode-off" },
+    { "case": "local preference disabled", "local": { "enabled": false }, "expect": "disabled-locally" },
+    { "case": "peer preference disabled", "peer": { "enabled": false }, "expect": "disabled-by-peer" },
+    { "case": "incompatible protocol major", "peer": { "major": 2 }, "expect": "protocol-incompatible" },
+    { "case": "forward compatible protocol minor", "peer": { "minor": 1 }, "expect": "candidate-only" },
+    { "case": "unsupported provider", "peer": { "providers": ["fs.file"] }, "expect": "no-shared-capabilities" },
+    { "case": "unsupported evidence", "peer": { "evidenceKinds": [] }, "expect": "no-shared-capabilities" },
+    { "case": "malformed version", "peer": { "implementationVersion": "bad\nversion" }, "expect": "peer-unavailable" },
+    { "case": "malformed generation", "peer": { "generation": null }, "expect": "peer-unavailable" },
+    { "case": "duplicate providers", "peer": { "providers": ["dsh.job", "dsh.job"] }, "expect": "peer-unavailable" },
+    { "case": "malformed local mode", "local": { "mode": "unknown" }, "expect": "local-unavailable" }
+  ]
+}
