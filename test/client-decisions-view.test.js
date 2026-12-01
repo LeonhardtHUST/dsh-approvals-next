@@ -221,7 +221,7 @@ test("开关关闭时不注册这个视图", async () => {
 test("标签名是随语言重读的 thunk（切换语言不必重新注册）", async () => {
   const { meta } = await loadClient({ status: { decisionsTabEnabled: true }, lang: "zh" });
   assert.equal(typeof meta.label, "function", "label 应该是 thunk");
-  assert.equal(meta.label(), "决策历史");
+  assert.equal(meta.label(), "审批");
 });
 
 test("本地规则记录明确未调用模型，不再伪装成unknown提供方和0ms推理", async () => {
