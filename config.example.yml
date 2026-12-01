@@ -470,6 +470,8 @@ guardConsentSurvey: true
 guardSessionAllowlist: true
 # 模型给出的拒绝也可以升级到确认卡片，由用户决定是否放行这一次（宿主硬约束不会升级）。
 guardConsentEscalation: true
+# 宿主审批被关掉时，把待确认调用放进插件自有队列（面板确认，重试同调用即通过）。
+guardConsentQueue: true
 
 # 安全档位（tolerance）：只调整**软性审查**多频繁地升级为询问。
 #   autonomous 不问  软性询问不弹窗、不按比例；权限强制的人工批准与拒绝照旧
