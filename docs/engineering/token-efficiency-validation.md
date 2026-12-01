@@ -83,3 +83,18 @@ vp exec node scripts/verify-optimization-gates.mjs "$installed_plugin_dir"
 宿主 `dsh-client-connection` 的 `registerFetchRoute(owner, route)` 把注册包在 `owner.effect(...)` 里，注册表以**路径**为键，销毁时 `fetchRoutes.delete(path)`。热重载顺序是「新实例先注册 → 旧实例后销毁」，旧实例的清理会删掉**新实例刚注册的同名路径**，于是守卫照常工作、但 `/api/decision-engine/*` 间歇 404（`status`/`config`/`allowlist` 都在内），界面和配置接口随之失效。
 
 插件侧修复：注册改为幂等 + 看门狗（挂载后 0.5/2/6/15 秒各试一次，之后每 30 秒一次；重复注册只会抛「already registered」并被吞掉），因此被旧实例误删的路径会在一个周期内自动恢复。这是宿主生命周期问题的兜底，不是根治；根治需要宿主把销毁改为按注册身份而不是按路径删除。
+
+## 2026-12-01 续修：面板 API 404 的另一半原因
+
+看门狗修好之后仍有 404，继续查宿主源码找到两个独立原因：
+
+1. **新路由缺字段**：`registerFetchRoute` 要求 exact route 声明非空的 `methods`，已有路由还带 `requestBody: "buffered"`。新增的 `/api/decision-engine/allowlist` 一开始两样都没有，注册直接抛错（被我们的 catch 吞掉），于是只有它 404；补上后 200。
+2. **仍可能被旧实例误删**：`registerFetchRoute` 的销毁按路径 `delete`，热重载顺序（新先注册、旧后销毁）会删掉新注册，所以保留幂等注册 + 30 秒看门狗兜底。
+
+验证（现网实例，观察模式）：`/status`、`/allowlist` 均为 200；未带会话凭据时返回 401（证明路由在位而非缺失）；遥测版本戳为 `1.17.1+b77b1be`，与安装包一致。
+
+## 确认卡片的三处健壮性
+
+- 卡片被取消/不可用**不再把工具调用变成 abort**：保留原拒绝与理由，调用者能看到为什么没执行。
+- 宿主代理不是注册表里的精确存活实例（`CALLER_NOT_LIVE`）时，自动退回不带 agent 的作用域请求再问一次。
+- 「本会话总是允许」写入会话白名单，命中后不询问、不调模型，仍受宿主沙箱与执行守卫约束。
