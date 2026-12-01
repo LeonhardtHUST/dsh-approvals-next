@@ -77,3 +77,9 @@ vp exec node scripts/verify-optimization-gates.mjs "$installed_plugin_dir"
 
 - **审查证据补全**：`buildTrustedContext` 现在同时取第一条目标与**最新一条宿主归属的用户消息**（`latestUserInstruction` + `seq`），并在投影里标注 `host-attributed-text-not-a-grant`。这是填补“审查模型只看到会话第一条目标、看不到用户刚说的授权”的缺口；文本仍是证据，不是 grant，不参与授权运算。
 - **模型拒绝可升级到用户**：`guardConsentEscalation`（默认开）让模型给出的拒绝（`fallback-model-deny`、`model-material-risk`、`model-injection-suspect`、`model-irreversible-unrelated`、`tolerance-deny`）弹出确认卡片，由用户决定这一次是否放行；选“本会话总是允许”同时写入会话白名单。宿主硬约束（工具未授权、无效权限请求）、审查失败与超时、取消**不会**升级——那些不是“模型意见”，不该由一次点击覆盖。
+
+## 面板 API 热重载闪断的根因与修复
+
+宿主 `dsh-client-connection` 的 `registerFetchRoute(owner, route)` 把注册包在 `owner.effect(...)` 里，注册表以**路径**为键，销毁时 `fetchRoutes.delete(path)`。热重载顺序是「新实例先注册 → 旧实例后销毁」，旧实例的清理会删掉**新实例刚注册的同名路径**，于是守卫照常工作、但 `/api/decision-engine/*` 间歇 404（`status`/`config`/`allowlist` 都在内），界面和配置接口随之失效。
+
+插件侧修复：注册改为幂等 + 看门狗（挂载后 0.5/2/6/15 秒各试一次，之后每 30 秒一次；重复注册只会抛「already registered」并被吞掉），因此被旧实例误删的路径会在一个周期内自动恢复。这是宿主生命周期问题的兜底，不是根治；根治需要宿主把销毁改为按注册身份而不是按路径删除。
