@@ -205,3 +205,62 @@ test("各决策点的 spec.build 不再返回 signatureText", () => {
     assert.equal(built.signatureText, undefined, `${id} 不应再传递软缓存签名`);
   }
 });
+
+test("cache disable evicts previous data and a later enable does not revive it", async () => {
+  const { client, cfg, fetches } = makeClient();
+  const call = authorizeCall({ command: "fixture" });
+  assert.equal((await client.classify(call)).cached, false);
+  assert.equal((await client.classify(call)).cached, true);
+  cfg.cacheSize = 0;
+  assert.equal((await client.classify(call)).cached, false);
+  cfg.cacheSize = 256;
+  assert.equal((await client.classify(call)).cached, false);
+  assert.equal(fetches.length, 3);
+  assert.equal(client.cache.report.lookups, 3);
+  assert.equal(client.cache.report.misses, 2);
+});
+
+test("binding account generation and authorization identity prevents stale cache hits", async () => {
+  const { client, cfg, fetches } = makeClient();
+  const call = authorizeCall({ command: "fixture" });
+  const left = { ...call, cacheIdentity: { argsHash: "a".repeat(64) } };
+  const right = { ...call, cacheIdentity: { argsHash: "b".repeat(64) } };
+  assert.equal((await client.classify(left)).cached, false);
+  assert.equal((await client.classify(right)).cached, false);
+  assert.equal((await client.classify(left)).cached, true);
+  cfg.bamboonodeApiKey = "other-fixture-key";
+  assert.equal((await client.classify(left)).cached, false);
+  assert.equal(fetches.length, 3);
+});
+
+test("invalid advisory shapes never occupy the authorize exact cache", async () => {
+  for (const answers of [{}, [], { risk: { type: "choice", choice: "low" } }]) {
+    const { client, fetches } = makeClient({ answers });
+    const call = authorizeCall({ command: "fixture" });
+    assert.equal((await client.classify(call)).cached, false);
+    client.fetchFn = async () => new Response(JSON.stringify({ answers: LOW_RISK_ANSWERS }));
+    const recovery = await client.classify(call);
+    assert.equal(recovery.cached, false);
+    assert.deepEqual(recovery.answers, LOW_RISK_ANSWERS);
+    assert.equal((await client.classify(call)).cached, true);
+    assert.equal(fetches.length, 1);
+  }
+});
+
+test("response from an old epoch cannot refill the cache after a hot reset", async () => {
+  const { client, cfg } = makeClient();
+  let done;
+  client.fetchFn = () => new Promise((resolve) => { done = resolve; });
+  const call = authorizeCall({ command: "fixture" });
+  const first = client.classify(call);
+  assert.equal(typeof done, "function");
+  cfg.cacheSize = 0;
+  client.cache.epoch();
+  cfg.cacheSize = 256;
+  done(new Response(JSON.stringify({ answers: LOW_RISK_ANSWERS })));
+  assert.equal((await first).cached, false);
+  let network = 0;
+  client.fetchFn = async () => { network += 1; return new Response(JSON.stringify({ answers: LOW_RISK_ANSWERS })); };
+  assert.equal((await client.classify(call)).cached, false);
+  assert.equal(network, 1);
+});

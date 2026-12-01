@@ -1,4 +1,5 @@
 import test from "node:test";
+import { prepareReviewArguments } from "../lib/guard/review-input.js";
 import assert from "node:assert/strict";
 import { buildModelReviewState, canMemoizeVerdict, createVerdictMemoEntry, idleEvaluation, interruptedReviewAction, reuseEvaluation, summarizeModelEvaluation } from "../lib/guard/pipeline.js";
 
@@ -72,8 +73,20 @@ test("memo entries preserve the normalized verdict, failure provenance and fallb
 test("model review state redacts and truncates untrusted fields without mutating inputs", () => {
   const state = { tool: "fixture", permissionContext: { mandatory: "unknown" }, apiKey: "fixture-only" };
   const context = { originalUserGoal: "g".repeat(250), goalSource: "fixture-source" };
-  const reviewState = buildModelReviewState({ state, argsPreview: "a".repeat(250), recent: "r".repeat(250), context, config: { maxStateChars: 500 } });
-  assert.deepEqual(reviewState, { ...state, apiKey: "[redacted]", args_preview: "a".repeat(100), recent: "r".repeat(100), recentAuthority: "untrusted-context-only", trustedContext: { originalUserGoal: "g".repeat(100), goalSource: "fixture-source" } });
+  const reviewState = buildModelReviewState({ state, argumentEvidence: prepareReviewArguments({ content: "a".repeat(250) }, { maxStateChars: 500 }), recent: "r".repeat(250), context, config: { maxStateChars: 500 } });
+  assert.equal(reviewState.apiKey, "[redacted]");
+  assert.ok(reviewState.args_preview.endsWith('"}'));
+  assert.equal(reviewState.recent, "r".repeat(100));
+  assert.equal(reviewState.recentAuthority, "untrusted-context-only");
+  assert.deepEqual(reviewState.trustedContext, {
+    originalUserGoal: "g".repeat(100),
+    goalSource: "fixture-source",
+    latestUserInstruction: "unknown",
+    latestUserInstructionSeq: null,
+    latestUserInstructionAuthority: "host-attributed-text-not-a-grant",
+  });
+  assert.equal(reviewState.completeness.recentOmittedUtf16, 150);
+  assert.equal(reviewState.completeness.goalOmittedUtf16, 150);
   assert.equal(state.apiKey, "fixture-only");
   assert.equal(state.args_preview, undefined);
   assert.equal(context.originalUserGoal.length, 250);
@@ -82,8 +95,10 @@ test("model review state redacts and truncates untrusted fields without mutating
 
 test("model review state keeps the existing default budget, floor and missing goal marker", () => {
   for (const [maxStateChars, expectedLength] of [[undefined, 1200], [0, 1200], [50, 100], ["1000", 200]]) {
-    const state = buildModelReviewState({ state: {}, argsPreview: "a".repeat(2000), recent: "r".repeat(2000), context: {}, config: { maxStateChars } });
-    assert.equal(state.args_preview.length, expectedLength);
+    const state = buildModelReviewState({ state: {}, argumentEvidence: prepareReviewArguments({ content: "a".repeat(2000) }, { maxStateChars }), recent: "r".repeat(2000), context: {}, config: { maxStateChars } });
+    const retained = state.args_preview.replace(/\n\.\.\.\[省略 \d+ 字符\]\.\.\.\n/, "");
+    assert.equal(retained.length, expectedLength);
+    assert.equal(state.completeness.goalAvailable, false);
     assert.equal(state.recent.length, expectedLength);
     assert.equal(state.trustedContext.originalUserGoal, "unknown");
   }

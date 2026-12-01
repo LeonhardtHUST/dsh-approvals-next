@@ -220,3 +220,26 @@ test("读不到会话事件时保持旧行为：照常问，而不是静默不�
     "没有依据就不编造 basis",
   );
 });
+
+test("opt-in exact event reuse avoids repeated keep without skipping a new event or step", async () => {
+  const { listener, calls } = mount({ cfg: { ...CFG, routeSameEventReuse: true }, decision: KEEP });
+  const session = { events: [{ type: "tool/result", seq: 1 }] };
+  const request = { turn: 1, step: 1, agent: { session } };
+  assert.deepEqual(await listener(request, STRONG), await STRONG());
+  await listener(request, STRONG);
+  assert.equal(calls.length, 1);
+  session.events.push({ type: "tool/result", seq: 2 });
+  await listener(request, STRONG);
+  assert.equal(calls.length, 2);
+  await listener({ ...request, step: 2 }, STRONG);
+  assert.equal(calls.length, 3);
+});
+
+test("exact-event candidate does not replay an actual routing switch", async () => {
+  const { listener, calls } = mount({ cfg: { ...CFG, routeSameEventReuse: true }, decision: SWITCH });
+  const session = { events: [{ type: "tool/result", seq: 1 }] };
+  const request = { turn: 1, step: 1, agent: { session } };
+  assert.equal((await listener(request, STRONG)).provider, "cheap-provider");
+  assert.equal((await listener(request, STRONG)).provider, "cheap-provider");
+  assert.equal(calls.length, 2);
+});

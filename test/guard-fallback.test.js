@@ -400,8 +400,13 @@ test("同名 provider 的普通模型仍用 action 协议，guardian 形状按 s
   };
   const ok = await reviewWithFallback({ ...base, config: plainConfig, llm });
   assert.equal(ok.kind, "delegate");
-  assert.match(request.system, /Return ONLY a JSON object \{"action":"allow"\}/);
+  assert.match(request.system, /rationale/);
   assert.doesNotMatch(request.system, /risk_level|outcome/);
+  const legacy = await reviewWithFallback({ ...base, config: { ...plainConfig, guardReviewActionV2: false },
+    llm: { resolveModelInfo: async () => capabilities("user-alias", "gpt-6-sol", ["low"]), async *stream(options) { request = options; yield { type: "text-delta", text: '{"action":"allow"}' }; yield { type: "finish", reason: { kind: "stop" } }; } } });
+  assert.equal(legacy.kind, "delegate");
+  assert.match(request.system, /Return ONLY a JSON object \{"action":"allow"\}/);
+  assert.doesNotMatch(request.system, /rationale/);
 
   const rejected = await reviewWithFallback({
     ...base,

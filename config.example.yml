@@ -302,6 +302,9 @@ pointAuthorize: auto
 pointRoute: off
 routeCheapProvider: ""
 routeCheapModel: ""
+# 未经配对评测的其他点位实验，默认保持关闭。
+routeSameEventReuse: false
+dedupePointEvidence: false
 # routeMaxStepsPerTurn: 3
 # routeMaxScore: 0.4        # 能力需求归一化后超过此值就保留强模型
 # routeMechanicalFloor: 0.6 # 「机械步骤」的最低置信
@@ -454,6 +457,21 @@ guardFallback: session
 guardFallbackProvider: ""
 guardFallbackModel: ""
 guardFallbackReasoningEffort: ""
+# 普通回退模型默认请求结构化答复：{action, 可选一句公开理由}。codex-auto-review
+# 仍走它自己的 outcome 协议。配对评测未完成前可用 false 回到旧单键请求。
+guardReviewActionV2: true
+# 插件拒绝时在既有错误出口附加结构化短回执（动作/原因码/下一步/可公开理由）。
+# 已按安装版宿主验证可承载；旧消费者只用 reason 文案时仍可读。设为 false 可关闭。
+guardCallerReceipt: true
+# 原生审批未启用（never）而强制规则要求批准时，用宿主「提问」界面直接征询用户；
+# 回答来自界面而不是聊天文本，只授权本次调用。
+guardConsentSurvey: true
+# 确认卡片里的「本会话总是允许」会写入会话级白名单（仅工具+参数签名，与上下文无关）。
+guardSessionAllowlist: true
+# 模型给出的拒绝也可以升级到确认卡片，由用户决定是否放行这一次（宿主硬约束不会升级）。
+guardConsentEscalation: true
+# 宿主审批被关掉时，把待确认调用放进插件自有队列（面板确认，重试同调用即通过）。
+guardConsentQueue: true
 
 # 安全档位（tolerance）：只调整**软性审查**多频繁地升级为询问。
 #   autonomous 不问  软性询问不弹窗、不按比例；权限强制的人工批准与拒绝照旧

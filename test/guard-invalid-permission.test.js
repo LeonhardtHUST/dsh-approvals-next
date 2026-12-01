@@ -179,7 +179,7 @@ test("listener：invalid 在 ask/never 均本地 deny，零模型、零回退，
       assert.equal(decision.kind, "deny", approval);
       assert.equal(decision.info.code, "DECISION_ENGINE_INVALID_PERMISSION_REQUEST", approval);
       assert.equal(decision.info.reason, INVALID, approval);
-      assert.equal(decision.reason, INVALID_TEXT_ZH, approval);
+      assert.ok(decision.reason.startsWith(INVALID_TEXT_ZH), approval);
       assert.equal(env.modelCalls, 0, approval);
       assert.equal(env.fallbackCalls, 0, approval);
       assert.equal(env.sideEffects, 0, approval);
