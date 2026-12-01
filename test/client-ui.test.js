@@ -4217,6 +4217,7 @@ test("SRM status polling is scoped to the visible settings and cannot overwrite 
   const originalFetch = globalThis.fetch;
   const tick = (delay) => { for (const [fn, ms] of [...timers]) if (ms === delay) { timers.delete(fn); fn(); } };
   const settle = () => new Promise((resolve) => setImmediate(resolve));
+  const previous = { setTimeout: window.setTimeout, clearTimeout: window.clearTimeout, document: window.document };
   let off;
   try {
     window.setTimeout = (fn, ms) => { timers.set(fn, ms); return fn; };
@@ -4285,7 +4286,13 @@ test("SRM status polling is scoped to the visible settings and cannot overwrite 
     off = undefined;
     assert.equal(requests[5].init.signal.aborted, true);
     assert.equal(timers.size, 0);
-  } finally { off?.(); globalThis.fetch = originalFetch; }
+  } finally {
+    off?.();
+    globalThis.fetch = originalFetch;
+    window.setTimeout = previous.setTimeout;
+    window.clearTimeout = previous.clearTimeout;
+    window.document = previous.document;
+  }
 });
 
 test("contradictory DE status and save replies cannot enable the collaboration control", async () => {
@@ -4331,6 +4338,7 @@ test("DE tab visibility aborts old peer reads and refreshes without an old prefe
   const change = (hidden) => { doc.hidden = hidden; doc.dispatchEvent(new Event("visibilitychange")); };
   const tick = (delay) => { for (const [fn, ms] of [...timers]) if (ms === delay) { timers.delete(fn); fn(); } };
   const settle = () => new Promise((resolve) => setImmediate(resolve));
+  const previous = { setTimeout: window.setTimeout, clearTimeout: window.clearTimeout, document: window.document };
   let off;
   try {
     window.document = doc;
@@ -4409,7 +4417,13 @@ test("DE tab visibility aborts old peer reads and refreshes without an old prefe
     change(true); change(false);
     assert.equal(timers.size, 0);
     assert.equal(requests.length, 6);
-  } finally { off?.(); globalThis.fetch = originalFetch; }
+  } finally {
+    off?.();
+    globalThis.fetch = originalFetch;
+    window.setTimeout = previous.setTimeout;
+    window.clearTimeout = previous.clearTimeout;
+    window.document = previous.document;
+  }
 });
 
 test("reopening the guard section invalidates old peer diagnostics and refreshes immediately", async () => {
