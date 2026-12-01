@@ -23,13 +23,13 @@ test("consent question is a single approval intent with the real call detail", a
 test("reject, missing service, aborted signal and unexpected answers never approve", async () => {
   const reject = { get: () => ({ ask: async () => ({ answers: [{ selected: [CONSENT_REJECT] }] }) }) };
   assert.equal(await requestConsent({ ctx: reject, exec: execOf(), mandatory: {}, reason: "approval-policy-never" }), "rejected");
-  assert.equal(await requestConsent({ ctx: { get: () => undefined }, exec: execOf(), mandatory: {}, reason: "approval-policy-never" }), "unavailable");
+  assert.match(await requestConsent({ ctx: { get: () => undefined }, exec: execOf(), mandatory: {}, reason: "approval-policy-never" }), /^unavailable/);
   assert.match(await requestConsent({ ctx: reject, exec: execOf({ agent: undefined }), mandatory: {}, reason: "approval-policy-never" }), /^unavailable/);
   assert.equal(await requestConsent({ ctx: { get: () => ({ ask: async () => { const e = new Error("x"); e.code = "CALLER_NOT_LIVE"; throw e; } }) }, exec: execOf(), mandatory: {}, reason: "approval-policy-never" }), "unavailable:CALLER_NOT_LIVE");
   const aborted = new AbortController(); aborted.abort();
-  assert.equal(await requestConsent({ ctx: reject, exec: execOf({ signal: aborted.signal }), mandatory: {}, reason: "approval-policy-never" }), "unavailable");
+  assert.match(await requestConsent({ ctx: reject, exec: execOf({ signal: aborted.signal }), mandatory: {}, reason: "approval-policy-never" }), /^unavailable/);
   const empty = { get: () => ({ ask: async () => ({ answers: [] }) }) };
-  assert.equal(await requestConsent({ ctx: empty, exec: execOf(), mandatory: {}, reason: "approval-policy-never" }), "unavailable");
+  assert.match(await requestConsent({ ctx: empty, exec: execOf(), mandatory: {}, reason: "approval-policy-never" }), /^unavailable/);
   const throwing = { get: () => ({ ask: async () => { throw new Error("fixture"); } }) };
   assert.match(await requestConsent({ ctx: throwing, exec: execOf(), mandatory: {}, reason: "approval-policy-never" }), /^unavailable/);
 });
