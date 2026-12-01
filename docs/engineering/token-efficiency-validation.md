@@ -72,3 +72,8 @@ vp exec node scripts/verify-optimization-gates.mjs "$installed_plugin_dir"
 - 卡片第三个选项「本会话总是允许」写入**会话级白名单**：键是「工具 + 归一化参数签名」（shell 用命令文本、其它工具用参数哈希），**不含任何上下文**，因此摘要压缩、上下文膨胀或换措辞都不会让旧批准失效。白名单只对 `requires_approval` 生效，宿主硬拒绝、无效权限请求、模型拒绝都不受影响；命中后仍走宿主沙箱与执行守卫。条目默认 30 天过期，可在设置页/接口按条或按会话删除（`GET|DELETE /api/decision-engine/allowlist`）。
 
 这条路径替代的正是「让用户去改审批策略、再重试」的来回：用户在一次卡片里决定，执行继续或停止。回归见 `test/guard-consent-survey.test.js`。
+
+## 最新用户原话与模型拒绝的升级
+
+- **审查证据补全**：`buildTrustedContext` 现在同时取第一条目标与**最新一条宿主归属的用户消息**（`latestUserInstruction` + `seq`），并在投影里标注 `host-attributed-text-not-a-grant`。这是填补“审查模型只看到会话第一条目标、看不到用户刚说的授权”的缺口；文本仍是证据，不是 grant，不参与授权运算。
+- **模型拒绝可升级到用户**：`guardConsentEscalation`（默认开）让模型给出的拒绝（`fallback-model-deny`、`model-material-risk`、`model-injection-suspect`、`model-irreversible-unrelated`、`tolerance-deny`）弹出确认卡片，由用户决定这一次是否放行；选“本会话总是允许”同时写入会话白名单。宿主硬约束（工具未授权、无效权限请求）、审查失败与超时、取消**不会**升级——那些不是“模型意见”，不该由一次点击覆盖。

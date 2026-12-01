@@ -78,7 +78,13 @@ test("model review state redacts and truncates untrusted fields without mutating
   assert.ok(reviewState.args_preview.endsWith('"}'));
   assert.equal(reviewState.recent, "r".repeat(100));
   assert.equal(reviewState.recentAuthority, "untrusted-context-only");
-  assert.deepEqual(reviewState.trustedContext, { originalUserGoal: "g".repeat(100), goalSource: "fixture-source" });
+  assert.deepEqual(reviewState.trustedContext, {
+    originalUserGoal: "g".repeat(100),
+    goalSource: "fixture-source",
+    latestUserInstruction: "unknown",
+    latestUserInstructionSeq: null,
+    latestUserInstructionAuthority: "host-attributed-text-not-a-grant",
+  });
   assert.equal(reviewState.completeness.recentOmittedUtf16, 150);
   assert.equal(reviewState.completeness.goalOmittedUtf16, 150);
   assert.equal(state.apiKey, "fixture-only");

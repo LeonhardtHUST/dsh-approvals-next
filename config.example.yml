@@ -468,6 +468,8 @@ guardCallerReceipt: true
 guardConsentSurvey: true
 # 确认卡片里的「本会话总是允许」会写入会话级白名单（仅工具+参数签名，与上下文无关）。
 guardSessionAllowlist: true
+# 模型给出的拒绝也可以升级到确认卡片，由用户决定是否放行这一次（宿主硬约束不会升级）。
+guardConsentEscalation: true
 
 # 安全档位（tolerance）：只调整**软性审查**多频繁地升级为询问。
 #   autonomous 不问  软性询问不弹窗、不按比例；权限强制的人工批准与拒绝照旧

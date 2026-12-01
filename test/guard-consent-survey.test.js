@@ -87,3 +87,29 @@ test("when the card cannot be shown the original ask is preserved", async () => 
     assert.equal(fixture.records[0].audit.consent, "unavailable");
   } finally { await fixture.cleanup(); }
 });
+
+test("a model denial can be escalated to the user once, and 'always' writes the allowlist", async () => {
+  const added = [];
+  const allowlist = { match: async () => undefined, add: async (entry) => { added.push(entry); return { id: "a" }; } };
+  const fixture = await createGuardFixture({ approval: "never", choice: "medium", reviewAction: "deny", reviewRationale: "Evidence is incomplete.", allowlist,
+    userQuestions: async () => ({ answers: [{ selected: [CONSENT_ALWAYS] }] }) });
+  try {
+    const { decision } = await fixture.run("bash", { command: "node -e 'console.log(1)'", description: "fixture opaque" });
+    assert.equal(decision.kind, "allow");
+    assert.equal(fixture.records[0].audit.consent, "always");
+    assert.equal(fixture.records[0].audit.reasonCode, "plugin-survey-approved");
+    assert.equal(added.length, 1);
+  } finally { await fixture.cleanup(); }
+});
+
+test("escalation can be turned off, and transport failures are never escalated", async () => {
+  const asked = [];
+  const fixture = await createGuardFixture({ approval: "never", choice: "medium", reviewAction: "deny", config: { guardConsentEscalation: false },
+    userQuestions: async () => { asked.push(1); return { answers: [{ selected: [CONSENT_APPROVE] }] }; } });
+  try {
+    const { decision } = await fixture.run("bash", { command: "node -e 'console.log(1)'", description: "fixture opaque" });
+    assert.equal(decision.kind, "deny");
+    assert.equal(decision.info.reason, "fallback-model-deny");
+    assert.equal(asked.length, 0);
+  } finally { await fixture.cleanup(); }
+});
