@@ -123,3 +123,14 @@ test("a cancelled card keeps the original denial instead of aborting the call", 
     assert.equal(fixture.records[0].audit.consent, "cancelled");
   } finally { await fixture.cleanup(); }
 });
+
+test("a scoped-but-not-live agent retries the unscoped request", async () => {
+  let calls = 0;
+  const ctx = { get: () => ({ async ask(request) {
+    calls += 1;
+    if (request.agent !== undefined) { const e = new Error("not live"); e.code = "CALLER_NOT_LIVE"; throw e; }
+    return { answers: [{ selected: [CONSENT_APPROVE] }] };
+  } }) };
+  assert.equal(await requestConsent({ ctx, exec: execOf(), mandatory: {}, reason: "approval-policy-never" }), "approved");
+  assert.equal(calls, 2);
+});
