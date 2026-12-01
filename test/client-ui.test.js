@@ -4221,7 +4221,7 @@ test("SRM status polling is scoped to the visible settings and cannot overwrite 
   try {
     window.setTimeout = (fn, ms) => { timers.set(fn, ms); return fn; };
     window.clearTimeout = (fn) => { timers.delete(fn); };
-    window.document = { hidden: true };
+    window.document = Object.assign(new EventTarget(), { hidden: true });
     globalThis.fetch = (path, init) => {
       const reply = Promise.withResolvers();
       requests.push({ path, init, reply });
@@ -4232,35 +4232,58 @@ test("SRM status polling is scoped to the visible settings and cannot overwrite 
     off = attach();
     assert.equal(typeof off, "function");
     tick(15_000);
-    assert.equal(requests.length, 0);
+    assert.equal(requests.length, 0); // A hidden tab keeps no heartbeat.
+    assert.equal(timers.size, 0);
     window.document.hidden = false;
-    tick(15_000);
-    tick(15_000);
+    window.document.dispatchEvent(new Event("visibilitychange")); // Visible again: poll immediately.
     assert.deepEqual(requests.map(({ path }) => path), ["/api/decision-engine/resource-status"]);
-    const toggle = findNode(panel.tree, (node) => node?.props?.["aria-label"] === "启用只读协同");
+    // The visibility change invalidated the old peer, so the control stays
+    // disabled until this readback lands.
+    assert.equal(findNode(panel.redraw().tree, (node) => node?.props?.["aria-label"] === "启用只读协同").props.disabled, true);
+    requests[0].reply.resolve(Response.json({ resourceCollaborationEnabled: true,
+      resourceCollaboration: { state: "mode-off", shortcutActive: false, peerVersion: "ready-peer", peerMajor: 1, peerMinor: 0 } }));
+    await settle();
+    const ready = panel.redraw();
+    assert.match(ready.text, /至少一端模式已关闭/u);
+    const toggle = findNode(ready.tree, (node) => node?.props?.["aria-label"] === "启用只读协同");
     assert.equal(toggle.props.disabled, false);
+    // Start the next read, then race a preference save against it.
+    tick(15_000);
+    assert.equal(requests[1].path, "/api/decision-engine/resource-status");
     const save = toggle.props.onClick();
-    assert.equal(requests[1].path, "/api/decision-engine/config");
-    requests[1].reply.resolve(Response.json({ ...baseline, resourceCollaborationEnabled: false,
+    assert.equal(requests[2].path, "/api/decision-engine/config");
+    requests[2].reply.resolve(Response.json({ ...baseline, resourceCollaborationEnabled: false,
       resourceCollaboration: { state: "disabled-locally", shortcutActive: false } }));
     await save;
-    requests[0].reply.resolve(Response.json({ resourceCollaborationEnabled: true,
+    // The older read still reports an enabled peer; it must not overwrite the save.
+    requests[1].reply.resolve(Response.json({ resourceCollaborationEnabled: true,
       resourceCollaboration: { state: "no-active-peer", shortcutActive: false } }));
     await settle();
     assert.match(panel.redraw().text, /本端协同已关闭/u);
     tick(15_000);
-    requests[2].reply.resolve(Response.json({ resourceCollaborationEnabled: true,
+    assert.equal(requests[3].path, "/api/decision-engine/resource-status");
+    requests[3].reply.resolve(Response.json({ resourceCollaborationEnabled: true,
       resourceCollaboration: { state: "no-active-peer", shortcutActive: false }, provider: "ignored-field" }));
     await settle();
     const refreshed = panel.redraw();
     assert.match(refreshed.text, /未检测到活动对端/u);
     assert.doesNotMatch(refreshed.text, /ignored-field/u);
     assert.equal(findNode(refreshed.tree, (node) => node?.props?.["aria-label"] === "启用只读协同").props.disabled, true);
+    // A poll whose reply contradicts itself is folded into "unavailable":
+    // no peer text, no enabled control.
     tick(15_000);
-    assert.equal(requests[3].path, "/api/decision-engine/resource-status");
+    assert.equal(requests[4].path, "/api/decision-engine/resource-status");
+    requests[4].reply.resolve(Response.json({ resourceCollaborationEnabled: true,
+      resourceCollaboration: { state: "disabled-locally", shortcutActive: false, peerVersion: "contradictory-peer" } }));
+    await settle();
+    const contradictory = panel.redraw();
+    assert.doesNotMatch(contradictory.text, /contradictory-peer|本端协同已关闭/u);
+    assert.equal(findNode(contradictory.tree, (node) => node?.props?.["aria-label"] === "启用只读协同").props.disabled, true);
+    tick(15_000);
+    assert.equal(requests[5].path, "/api/decision-engine/resource-status");
     off();
     off = undefined;
-    assert.equal(requests[3].init.signal.aborted, true);
+    assert.equal(requests[5].init.signal.aborted, true);
     assert.equal(timers.size, 0);
   } finally { off?.(); globalThis.fetch = originalFetch; }
 });
@@ -4343,8 +4366,15 @@ test("DE tab visibility aborts old peer reads and refreshes without an old prefe
     change(true); change(false);
     assert.equal(requests.length, 3); // Visibility changes do not race a save with a second read or write.
     const disabled = { resourceCollaborationEnabled: false, resourceCollaboration: { state: "disabled-locally", shortcutActive: false } };
+    // Resolve while hidden: the save completes but its collaboration fields are stale.
+    change(true);
     requests[2].reply.resolve(Response.json(stateWith(disabled)));
     await save;
+    assert.equal(toggle(panel.redraw()).props.disabled, true);
+    assert.doesNotMatch(panel.redraw().text, /fresh-response-peer|本端协同已关闭/u);
+    change(false);
+    await settle();
+    assert.equal(toggle(panel.redraw()).props.disabled, true);
     assert.equal(toggle(panel.redraw()).props.disabled, true);
     assert.doesNotMatch(panel.redraw().text, /fresh-response-peer|本端协同已关闭/u);
     tick(15_000);
@@ -4368,6 +4398,7 @@ test("DE tab visibility aborts old peer reads and refreshes without an old prefe
     assert(thinkSelect(afterOrdinarySave, "auto"), "normal config should still read back");
     assert.doesNotMatch(afterOrdinarySave.text, /stale-ordinary-save-peer/u);
     assert.equal(toggle(afterOrdinarySave).props.disabled, true);
+    assert.equal(toggle(afterOrdinarySave).props["aria-pressed"], false); // The stale `enabled:true` was not published.
     tick(15_000);
     assert.equal(requests[5].path, "/api/decision-engine/resource-status");
     requests[5].reply.resolve(Response.json(disabled));
