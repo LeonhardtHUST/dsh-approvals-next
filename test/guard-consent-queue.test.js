@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createConsentQueue } from "../lib/guard/consent-queue.js";
+import { createConsentQueue, detectShell, summarizeCall } from "../lib/guard/consent-queue.js";
 import { createGuardFixture } from "./helpers/guard-fixture.js";
 
 const call = { command: "rm -rf /tmp/fixture-queue", description: "fixture" };
@@ -78,4 +78,34 @@ test("queueing injects a notice that drives the agent into the blocking survey",
     assert.equal(notices[0].id, "q9");
     assert.equal(notices[0].tool, "pwsh");
   } finally { await fixture.cleanup(); }
+});
+
+test("queue entries carry a title, explanation, environment, shell and code", () => {
+  const queue = createConsentQueue();
+  const entry = queue.add({
+    sessionId: "s1", tool: "bash", signature: "bash\u0000command:ls -la /tmp",
+    label: "ls -la /tmp", reason: "approval-policy-never",
+    summary: summarizeCall("bash", { command: "ls -la /tmp" }),
+    explanation: "The destination is unresolved.",
+    environment: { cwd: "/workspace", sandbox: "workspace-write" },
+    shell: detectShell("bash", "ls -la /tmp"),
+    code: "ls -la /tmp", codeKind: "command",
+  });
+  const [item] = queue.list("s1");
+  assert.equal(item.summary, "ls -la /tmp");
+  assert.equal(item.explanation, "The destination is unresolved.");
+  assert.deepEqual(item.environment, { cwd: "/workspace", sandbox: "workspace-write" });
+  assert.equal(item.shell, "bash");
+  assert.equal(item.code, "ls -la /tmp");
+  assert.equal(entry.id, item.id);
+});
+
+test("shell detection and summaries cover non-shell tools", () => {
+  assert.equal(detectShell("pwsh", ""), "pwsh");
+  assert.equal(detectShell("bash", "fish -c x"), "bash");
+  assert.equal(detectShell("shell", "zsh script.sh"), "zsh");
+  assert.equal(detectShell("write", ""), undefined);
+  assert.equal(summarizeCall("write", { file_path: "/tmp/a.txt", content: "x" }), "write: /tmp/a.txt");
+  assert.equal(summarizeCall("bash", { command: "git status\ngit diff" }), "git status");
+  assert.equal(summarizeCall("todo_write", {}), "todo_write");
 });
