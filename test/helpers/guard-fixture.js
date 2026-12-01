@@ -22,6 +22,7 @@ export async function createGuardFixture(options = {}) {
   const consentQueue = options.consentQueue;
   const recentApproval = options.recentApproval;
   const notifyConsent = options.notifyConsent;
+  const notifyConfirmRequired = options.notifyConfirmRequired;
   const session = { id: root, header: { cwd: root }, requestHeader: () => ({ config: { provider: "fixture", model: "review", reasoningEffort: "medium" } }), snapshotEvents: () => [{ type: "user/message", seq: 1, data: { source: { kind: "user" }, content: [{ type: "text", text: "Only edit fixture files and review the task." }] } }, ...approvalEvents] };
   const agent = { id: session.id, session };
   const services = {
@@ -48,12 +49,15 @@ export async function createGuardFixture(options = {}) {
     ...(consentQueue === undefined ? {} : { consentQueue }),
     ...(recentApproval === undefined ? {} : { recentApproval }),
     ...(notifyConsent === undefined ? {} : { notifyConsent }),
+    ...(notifyConfirmRequired === undefined ? {} : { notifyConfirmRequired }),
   });
   const run = async (name, args) => {
     const exec = { token: Symbol("fixture-execution"), name, arguments: args, callId: `fixture-${records.length}`, agent, signal: new AbortController().signal };
     const decision = await hooks.get("tools/pre-execute")(exec, async () => { sideEffects += 1; if (name === "write") await writeFile(join(root, "allowed.txt"), "fixture-only"); return { kind: "allow" }; });
     return { decision, exec };
   };
-  return { root, hooks, config, records, run, services, approvalEvents, guard: (exec) => monotonicGuard?.(exec), get modelCalls() { return modelCalls; }, get fallbackCalls() { return fallbackCalls; }, get sideEffects() { return sideEffects; }, cleanup: () => rm(root, { recursive: true, force: true }) };
+  /** Fire the host's tools/result observer as the pipeline would. */
+  const emitResult = (exec, result) => hooks.get("tools/result")?.(exec, result);
+  return { root, hooks, config, records, run, emitResult, services, approvalEvents, guard: (exec) => monotonicGuard?.(exec), get modelCalls() { return modelCalls; }, get fallbackCalls() { return fallbackCalls; }, get sideEffects() { return sideEffects; }, cleanup: () => rm(root, { recursive: true, force: true }) };
 }
 

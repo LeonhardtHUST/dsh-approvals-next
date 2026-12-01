@@ -476,6 +476,8 @@ guardSessionAllowlist: true
 guardConsentEscalation: true
 # 宿主审批被关掉时，把待确认调用放进插件自有队列（面板确认，重试同调用即通过）。
 guardConsentQueue: true
+# 工具自身要求确认（如 MCP 的 CONFIRM_REQUIRED）时，注入一句「按用户意图带 confirm 重试」的提示；插件不会代你确认写操作。
+guardConfirmGuidance: true
 
 # 安全档位（tolerance）：只调整**软性审查**多频繁地升级为询问。
 #   autonomous 不问  软性询问不弹窗、不按比例；权限强制的人工批准与拒绝照旧
