@@ -4207,6 +4207,226 @@ test("保存其他选项不会重新启用旧匿名统计档位", async (context
   }
 });
 
+test("SRM status polling is scoped to the visible settings and cannot overwrite a preference save", async () => {
+  const baseline = stateWith({ resourceCollaborationEnabled: true, resourceCollaboration: {
+    state: "mode-off", shortcutActive: false, peerVersion: "0.1.0-fixture", peerMajor: 1, peerMinor: 0,
+  } });
+  const panel = await render(baseline, { interactive: true, slots: { [SLOTS.decisions]: decisionsFixture } });
+  const timers = new Map();
+  const requests = [];
+  const originalFetch = globalThis.fetch;
+  const tick = (delay) => { for (const [fn, ms] of [...timers]) if (ms === delay) { timers.delete(fn); fn(); } };
+  const settle = () => new Promise((resolve) => setImmediate(resolve));
+  let off;
+  try {
+    window.setTimeout = (fn, ms) => { timers.set(fn, ms); return fn; };
+    window.clearTimeout = (fn) => { timers.delete(fn); };
+    window.document = { hidden: true };
+    globalThis.fetch = (path, init) => {
+      const reply = Promise.withResolvers();
+      requests.push({ path, init, reply });
+      return reply.promise;
+    };
+    const attach = panel.effects.find((fn) => fn.toString().includes("startResourceStatusRefresh"));
+    assert.equal(typeof attach, "function");
+    off = attach();
+    assert.equal(typeof off, "function");
+    tick(15_000);
+    assert.equal(requests.length, 0);
+    window.document.hidden = false;
+    tick(15_000);
+    tick(15_000);
+    assert.deepEqual(requests.map(({ path }) => path), ["/api/decision-engine/resource-status"]);
+    const toggle = findNode(panel.tree, (node) => node?.props?.["aria-label"] === "启用只读协同");
+    assert.equal(toggle.props.disabled, false);
+    const save = toggle.props.onClick();
+    assert.equal(requests[1].path, "/api/decision-engine/config");
+    requests[1].reply.resolve(Response.json({ ...baseline, resourceCollaborationEnabled: false,
+      resourceCollaboration: { state: "disabled-locally", shortcutActive: false } }));
+    await save;
+    requests[0].reply.resolve(Response.json({ resourceCollaborationEnabled: true,
+      resourceCollaboration: { state: "no-active-peer", shortcutActive: false } }));
+    await settle();
+    assert.match(panel.redraw().text, /本端协同已关闭/u);
+    tick(15_000);
+    requests[2].reply.resolve(Response.json({ resourceCollaborationEnabled: true,
+      resourceCollaboration: { state: "no-active-peer", shortcutActive: false }, provider: "ignored-field" }));
+    await settle();
+    const refreshed = panel.redraw();
+    assert.match(refreshed.text, /未检测到活动对端/u);
+    assert.doesNotMatch(refreshed.text, /ignored-field/u);
+    assert.equal(findNode(refreshed.tree, (node) => node?.props?.["aria-label"] === "启用只读协同").props.disabled, true);
+    tick(15_000);
+    assert.equal(requests[3].path, "/api/decision-engine/resource-status");
+    off();
+    off = undefined;
+    assert.equal(requests[3].init.signal.aborted, true);
+    assert.equal(timers.size, 0);
+  } finally { off?.(); globalThis.fetch = originalFetch; }
+});
+
+test("contradictory DE status and save replies cannot enable the collaboration control", async () => {
+  const row = (panel) => findNode(panel.tree, (node) => node?.props?.["aria-label"] === "启用只读协同");
+  const peer = { state: "mode-off", shortcutActive: false, peerVersion: "old-peer-fixture", peerMajor: 1, peerMinor: 0 };
+  const on = stateWith({ resourceCollaborationEnabled: true, resourceCollaboration: peer });
+  const slots = { [SLOTS.decisions]: decisionsFixture };
+  for (const invalid of [stateWith({ resourceCollaborationEnabled: false, resourceCollaboration: peer }),
+    stateWith({ resourceCollaborationEnabled: true, resourceCollaboration: { state: "disabled-locally", shortcutActive: false } })]) {
+    const panel = await render(invalid, { interactive: true, slots });
+    assert.equal(row(panel).props.disabled, true);
+    assert.doesNotMatch(panel.text, /old-peer-fixture|本端协同已关闭/u);
+  }
+  const panel = await render(on, { interactive: true, slots });
+  const originalFetch = globalThis.fetch;
+  const requests = [];
+  try {
+    globalThis.fetch = async (path, init) => {
+      requests.push([path, init.method, JSON.parse(init.body)]);
+      return Response.json({ ...on, resourceCollaborationEnabled: false }); // Same stale, enabled peer view.
+    };
+    const toggle = row(panel);
+    assert.equal(toggle.props.disabled, false);
+    await toggle.props.onClick();
+    const failed = panel.redraw();
+    assert.match(failed.text, /协同偏好未得到服务端确认/u);
+    assert.doesNotMatch(failed.text, /old-peer-fixture/u);
+    assert.equal(row(failed).props.disabled, true);
+    await toggle.props.onClick();
+    assert.deepEqual(requests, [["/api/decision-engine/config", "PUT", { resourceCollaborationEnabled: false }]]);
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+test("DE tab visibility aborts old peer reads and refreshes without an old preference action", async () => {
+  const status = (version) => ({ resourceCollaborationEnabled: true, resourceCollaboration: {
+    state: "mode-off", shortcutActive: false, peerVersion: version, peerMajor: 1, peerMinor: 0,
+  } });
+  const panel = await render(stateWith(status("previous-peer")), { interactive: true, slots: { [SLOTS.decisions]: decisionsFixture } });
+  const toggle = (view) => findNode(view.tree, (node) => node?.props?.["aria-label"] === "启用只读协同");
+  const originalFetch = globalThis.fetch;
+  const doc = Object.assign(new EventTarget(), { hidden: false });
+  const timers = new Map(), requests = [];
+  const change = (hidden) => { doc.hidden = hidden; doc.dispatchEvent(new Event("visibilitychange")); };
+  const tick = (delay) => { for (const [fn, ms] of [...timers]) if (ms === delay) { timers.delete(fn); fn(); } };
+  const settle = () => new Promise((resolve) => setImmediate(resolve));
+  let off;
+  try {
+    window.document = doc;
+    window.setTimeout = (fn, delay) => (timers.set(fn, delay), fn);
+    window.clearTimeout = (fn) => timers.delete(fn);
+    globalThis.fetch = (path, init) => {
+      const reply = Promise.withResolvers();
+      requests.push({ path, init, reply });
+      return reply.promise;
+    };
+    const oldToggle = toggle(panel);
+    assert.equal(oldToggle.props.disabled, false);
+    off = panel.effects.find((fn) => fn.toString().includes("startResourceStatusRefresh"))();
+    tick(15_000);
+    assert.equal(requests.length, 1);
+    change(true);
+    assert.equal(requests[0].init.signal.aborted, true);
+    await oldToggle.props.onClick();
+    requests[0].reply.resolve(Response.json(status("stale-response-peer")));
+    await settle();
+    assert.equal(requests.length, 1);
+    assert.doesNotMatch(panel.redraw().text, /previous-peer|stale-response-peer/u);
+    assert.equal(toggle(panel.redraw()).props.disabled, true);
+    change(false);
+    assert.deepEqual(requests.map(({ path }) => path), Array(2).fill("/api/decision-engine/resource-status"));
+    assert.equal(toggle(panel.redraw()).props.disabled, true);
+    requests[1].reply.resolve(Response.json(status("fresh-response-peer")));
+    await settle();
+    assert.match(panel.redraw().text, /fresh-response-peer/u);
+    assert.equal(toggle(panel.redraw()).props.disabled, false);
+    const save = toggle(panel.redraw()).props.onClick();
+    assert.equal(requests[2].init.method, "PUT");
+    change(true); change(false);
+    assert.equal(requests.length, 3); // Visibility changes do not race a save with a second read or write.
+    const disabled = { resourceCollaborationEnabled: false, resourceCollaboration: { state: "disabled-locally", shortcutActive: false } };
+    requests[2].reply.resolve(Response.json(stateWith(disabled)));
+    await save;
+    assert.equal(toggle(panel.redraw()).props.disabled, true);
+    assert.doesNotMatch(panel.redraw().text, /fresh-response-peer|本端协同已关闭/u);
+    tick(15_000);
+    requests[3].reply.resolve(Response.json(disabled));
+    await settle();
+    assert.match(panel.redraw().text, /本端协同已关闭/u);
+    assert.equal(toggle(panel.redraw()).props.disabled, false);
+
+    const thinkSelect = (view, value) => findNode(view.tree, (node) => node?.type === "select" && node.props.value === value);
+    const ordinarySave = thinkSelect(panel.redraw(), "never").props.onChange({ target: { value: "auto" } });
+    assert.equal(requests[4].init.method, "PUT");
+    const patch = JSON.parse(requests[4].init.body);
+    assert.equal(patch.thinkMode, "auto");
+    assert.equal(Object.hasOwn(patch, "resourceCollaborationEnabled"), false);
+    change(true); change(false);
+    assert.equal(requests.length, 5);
+    requests[4].reply.resolve(Response.json(stateWith({ thinkMode: "auto", ...status("stale-ordinary-save-peer") })));
+    await ordinarySave;
+    await settle();
+    const afterOrdinarySave = panel.redraw();
+    assert(thinkSelect(afterOrdinarySave, "auto"), "normal config should still read back");
+    assert.doesNotMatch(afterOrdinarySave.text, /stale-ordinary-save-peer/u);
+    assert.equal(toggle(afterOrdinarySave).props.disabled, true);
+    tick(15_000);
+    assert.equal(requests[5].path, "/api/decision-engine/resource-status");
+    requests[5].reply.resolve(Response.json(disabled));
+    await settle();
+    assert.equal(toggle(panel.redraw()).props.disabled, false);
+    off();
+    off = undefined;
+    change(true); change(false);
+    assert.equal(timers.size, 0);
+    assert.equal(requests.length, 6);
+  } finally { off?.(); globalThis.fetch = originalFetch; }
+});
+
+test("reopening the guard section invalidates old peer diagnostics and refreshes immediately", async () => {
+  const baseline = stateWith({ resourceCollaborationEnabled: true, resourceCollaboration: {
+    state: "mode-off", shortcutActive: false, peerVersion: "0.1.0-fixture", peerMajor: 1, peerMinor: 1,
+    peerRuntime: { integration: "off", fs: "mode-advertised", shell: "absent", enforcement: "unconfirmed", canGrant: false },
+  } });
+  const panel = await render(baseline, { interactive: true, slots: { [SLOTS.decisions]: decisionsFixture } });
+  const originalFetch = globalThis.fetch;
+  const queued = new Map();
+  const requests = [];
+  const effectOf = (view) => view.effects.find((fn) => fn.toString().includes("startResourceStatusRefresh"));
+  const fold = (view) => findNode(findNode(view.tree, (node) => node?.props?.["data-section"] === "guard"),
+    (node) => node?.type === "button" && node.props["aria-expanded"] !== undefined);
+  const toggle = (view) => findNode(view.tree, (node) => node?.props?.["aria-label"] === "启用只读协同");
+  let off;
+  try {
+    window.setTimeout = (fn, delay) => (queued.set(fn, delay), fn);
+    window.clearTimeout = (fn) => queued.delete(fn);
+    globalThis.fetch = (path, init) => {
+      const reply = Promise.withResolvers();
+      requests.push({ path, init, reply });
+      return reply.promise;
+    };
+    const oldToggle = toggle(panel);
+    assert.equal(oldToggle.props.disabled, false);
+    off = effectOf(panel)();
+    fold(panel).props.onClick();
+    off();
+    off = undefined;
+    await oldToggle.props.onClick();
+    assert.equal(requests.length, 0);
+    const closed = panel.redraw();
+    assert.equal(effectOf(closed)(), undefined);
+    fold(closed).props.onClick();
+    const reopened = panel.redraw();
+    assert.equal(toggle(reopened).props.disabled, true);
+    assert.doesNotMatch(reopened.text, /0\.1\.0-fixture|实际强制未确认/u);
+    off = effectOf(reopened)();
+    assert.deepEqual(requests.map(({ path }) => path), ["/api/decision-engine/resource-status"]);
+    requests[0].reply.resolve(Response.json({ resourceCollaborationEnabled: true,
+      resourceCollaboration: { state: "no-active-peer", shortcutActive: false } }));
+    await new Promise((done) => setImmediate(done));
+    assert.match(panel.redraw().text, /未检测到活动对端/u);
+    assert.equal(toggle(panel.redraw()).props.disabled, true);
+  } finally { off?.(); globalThis.fetch = originalFetch; }
+});
+
 test("连通性测试在模型配置区，且按钮与说明都在同一行（T4）", async () => {
   const { tree } = await render(stateWith({}));
   const row = findNode(tree, (item) => {
