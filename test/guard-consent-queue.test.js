@@ -67,3 +67,15 @@ test("a panel approval authorizes the identical retry once", async () => {
     assert.equal(fixture.records[1].audit.reasonCode, "session-allowlist-hit");
   } finally { await fixture.cleanup(); }
 });
+
+test("queueing injects a notice that drives the agent into the blocking survey", async () => {
+  const notices = [];
+  const queue = { add: (entry) => ({ id: "q9", ...entry }), list: () => [], take: () => undefined, size: () => 1 };
+  const fixture = await createGuardFixture({ approval: "never", consentQueue: queue, notifyConsent: (_session, request) => { notices.push(request); return true; } });
+  try {
+    await fixture.run("pwsh", call);
+    assert.equal(notices.length, 1);
+    assert.equal(notices[0].id, "q9");
+    assert.equal(notices[0].tool, "pwsh");
+  } finally { await fixture.cleanup(); }
+});
