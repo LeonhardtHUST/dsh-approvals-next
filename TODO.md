@@ -23,8 +23,12 @@
 
 ## 本轮进行中
 
-- [ ] **结构化审批与 Token 效率 v3（P0）**：长期目标是减少正常开发操作误拦、提供可信短回执和模型用量证据，保持强制授权、原生 grant、取消和 observe。隔离实现分支 `approval-efficiency-v3`，不改现用 profile。[V1 契约与宿主能力预检](docs/engineering/structured-approval-results.md) 已有本地与关联宿主审计；隔离分支已有参数尾部恢复、缓存准入/代次与物理用量；真实适配器、真实模型评测、迁移与并发合并、独立复核和部署未结项。重跑入口及证据边界见[门禁说明](docs/engineering/token-efficiency-validation.md)。
+- [ ] **结构化审批与 Token 效率 v3（P0）**：长期目标是减少正常开发操作误拦、提供可信短回执和模型用量证据，保持强制授权、原生 grant、取消和 observe。已随 `1.18.0` 合并发布并安装到现用 profile（`approval-efficiency-v3` 分支已并入 main）。[V1 契约与宿主能力预检](docs/engineering/structured-approval-results.md) 与[门禁说明](docs/engineering/token-efficiency-validation.md)记录已落地部分；独立复核、真实模型配对评测、并发合并（in-flight 未接线）与外部分发仍待办。重跑入口及证据边界见[门禁说明](docs/engineering/token-efficiency-validation.md)。
 - [ ] **审批误拦：把字面文档识别为待审写入（P0）**：确认整段关键词扫描会把部分 here-doc 正文当作命令。[候选修复](lib/guard/shell-words.js) 只覆盖独立 Bash `cat` 字面写入，不能把同一命令链中的解释器或后续命令当数据；保持宿主权限和模型审查。独立复核、隔离候选包及真实部署状态分别报告，不因关闭当前策略就标记上线。
+- [ ] **SRM-SP-01 增量（P0）**：steering 生效时本仓 `HEAD` 为 `fa485d30ef60b1e20334563e9f361ca76e557e32`，保留原工作树改动与定向 175/175 证据。WP-SP-DE/UI 依赖 SRM 的 Job/资源事实与原生 Sandbox 契约冻结；补协议兼容、无 evidence 降级、真实 UI 及 mandatory/deny/cache 原行为。见 [DEC-094](DECISIONS.md#dec-094-srm-sp-01运行时协同只接受独立事实2026-11-29待验)。候选 1.1 本地解析只接受未确认的只读运行时诊断，十条共享场景和既有状态定向 3/3；DE 预览界面双语展示 1.1 只读诊断，旧版/异常保留常规审查提示，i18n + 契约 21/21；独立复核确认无授权变化，发现 DE 配置回读失败和重开面板可能显示旧诊断；前者已在两条 GET 及 Cordis capability 保守降级：缺失、不可解析或协同值非布尔时停止发布、不查询对端，定向路由新版 2/2，扩大回归未获放行；折叠/切页现丢弃旧协同快照，重开立即读取，旧回调与禁用状态已在组件夹具验证 2/2。发布入口仍为 1.0，不改变 guard，未作真实浏览器验收。J01–J03 与 SP-G0–G4 未通过前不合并；不改现用 profile。
+
+- [ ] **SRM 双仓协同（WP-00/01/08/09/11/12/13，P0）**：依据用户工作包接入可选资源证据。当前 DE 基线 `733d783d3aa1bb10619a555bb076764131ecc080`；`lib/guard/context.js` 与对应测试存在既有改动。本次保留原九个决策点、原强制审批、宿主拒绝和 observe 行为。G0 的 `0.2.2-rc.5` 隔离探针已有结果、独立复核仍未获放行。新增[只读状态服务](lib/srm-collaboration-status.js)，已接入 [状态路由](lib/index.js) 和[双语设置行](lib/client.js)。隔离定向状态/路由/i18n 30/30 通过，新增双语状态行用例 1/1 通过；已增加本端只读协同开关；隔离验证保存/回读、拒写非布尔输入、关闭后不再查询对端且不改变授权模式。切换请求只提交协同字段，不改 provider/guard；缺活动对端或协议不兼容时控件禁用，协议号可见；已接可见面板自动刷新，状态路由不触发模型配置下发、不会覆盖开关保存。相关 UI/路由/状态回归 175/175。未部署，未实现授权和审计。协议未冻结、未启用快捷路径。验收：双向缺失/禁用/晚注册/重载/版本不兼容矩阵，`vp run verify`、`vp run verify:guard`、独立权限回归及真实宿主强制拒绝对照。不得以仅 mock 的结果结项。
+
 
 - 2026-11-29 [上游可合并性评估](docs/engineering/2026-11-27-upstream-sync/README.md)已更新到 `6e39fb5`，本轮已选择性手工适配 `think_mode`、经宿主解析器证实的移动路径范围缺口，以及设置页/会话页共框四档控件；详见 [本轮记录](docs/engineering/2026-11-29-settings-loading.md#第二阶段隔离-web-验收与上游落地)。匿名上报扩展不采纳，其余建议未改。
 - 2026-11-27 上游差异评估（`ea2cd1b..upstream/main`，56 提交 / 136 文件）：结论与建议清单见 [评估汇总](docs/engineering/2026-11-27-upstream-sync/README.md)，分报告 [guard](docs/engineering/2026-11-27-upstream-sync/guard.md)、[features](docs/engineering/2026-11-27-upstream-sync/features.md)、[ui](docs/engineering/2026-11-27-upstream-sync/ui.md)。**没有高危漏修**：7 项上游提交在本分支已具备或不适用；1 处分类器合成样例差异（后续确认单行 `Move File: 源 → 目标` 不是本机宿主语法，真实缺口见上行）；P1 短名单 4–7 项（scope 箭头、think_mode 自洽、删 key 按钮、审核比例分段控件、慢调用报警、草稿派生收敛）。**未合并任何上游代码、未改业务代码、未升版/推送/发布**，批次落地待授权。
@@ -47,11 +51,11 @@
 - [x] **LOG-004 裁决与宿主结果关联（隔离落盘验收）**：实际 writer 落盘回读确认两个插件裁决、两个匹配的宿主结果；模式/关联字段脱敏，统计不重复、不混非 authorize。宿主没有通用最终授权证据，保留 `unknown`，不以执行结局代替授权。见 [落盘回读](docs/audits/2026-11-29-todo-followup.md#宿主管线复验)。
 - [x] **LOG-005 TRANSPORT 稳定归类与失败不缓存**：隔离回归覆盖 SDK、流迭代、终止帧；失败不放行、不缓存，恢复后同参重新裁决。保留日志中已找不到事故窗口，无法判断历史样本具体是网络、协议还是超时。见 [调查记录](docs/audits/2026-11-29-todo-followup.md#log-005-与下一批)。
 - [x] **LOG-006 内部消息 root 目标被无关目录失败影响（仓库验收）**：`rootOf`、`resolveName` 与双方 Agent/Session ID 严格一致且非自指，并且服务来自 actor 作用域时，仅根目标跳过目录。不改变下游独立审批证明，非根、legacy 和身份不全保留原检查。原窗口的 128 条 observe 候选不是拦截，单条查询错误不能追认为 root。见 [本轮复核](docs/audits/2026-11-29-todo-followup.md)。
-- [x] **LOG-008 缓存正向验证（隔离 fixture）**：同会话同参 119,999 ms、120,000 ms 命中，120,001 ms 重新裁决；命中保留原裁决来源、延迟不重复记账，失败不缓存。未作线上命中率推断。见 [本轮复核](docs/audits/2026-11-29-todo-followup.md)。
-- [x] **WEB-001 P1 设置页保存竞态**：以最后一次成功的服务端回包作为写入基线。正反回拨、配置与决策点失败重试通过自动回归；隔离 Web 实测 `PUT true`、`PUT false` 均 200，独立 `GET /status` 回读 `false`。
 - [x] **LOG-007 工具参数与宿主访问错误归因（历史结项，原因未知）**：原记录中 `pdwsh` 是真实工具名，插件转交、结果报错，并非插件拒绝。现版真实目录 fixture 验证「未注册」和「受作用域限制」会同样缺席于执行查询。本机留存没有原窗口，按用户选择暂不追溯；不定性为拼写错误或宿主拒绝，也不改变任何权限。见 [留存复核](docs/audits/2026-11-29-todo-followup.md#log-007-原生会话留存复核)。
-- [x] **WEB-002 P1 设置页加载优化的真实浏览器验收**：隔离 DSH Web 用相同模板和测试数据各跑 5 次冷开/热开；初始插件请求从 4 到 3，冷开外壳与热开控件就绪更快，冷开控件就绪未测出提升；窄屏、折叠、手动获取、宿主主题标记和统计页通过。见 [实测记录](docs/engineering/2026-11-29-settings-loading.md#第二阶段隔离-web-验收与上游落地)。未安装到现用 profile。
+- [x] **LOG-008 缓存正向验证（隔离 fixture）**：同会话同参 119,999 ms、120,000 ms 命中，120,001 ms 重新裁决；命中保留原裁决来源、延迟不重复记账，失败不缓存。未作线上命中率推断。见 [本轮复核](docs/audits/2026-11-29-todo-followup.md)。
 - [x] **LOG-009 Windows 并发清理稳定性**：改为可等待的有限重试，隔离测试启动请求；`05c70e3` 的 Windows Node 并发全量三轮各 1530/1530，无清理错误、跳过或离线拦截。见 [Windows 实测](docs/audits/2026-11-29-todo-followup.md#windows-并发验收进展)。
+- [x] **WEB-001 P1 设置页保存竞态**：以最后一次成功的服务端回包作为写入基线。正反回拨、配置与决策点失败重试通过自动回归；隔离 Web 实测 `PUT true`、`PUT false` 均 200，独立 `GET /status` 回读 `false`。
+- [x] **WEB-002 P1 设置页加载优化的真实浏览器验收**：隔离 DSH Web 用相同模板和测试数据各跑 5 次冷开/热开；初始插件请求从 4 到 3，冷开外壳与热开控件就绪更快，冷开控件就绪未测出提升；窄屏、折叠、手动获取、宿主主题标记和统计页通过。见 [实测记录](docs/engineering/2026-11-29-settings-loading.md#第二阶段隔离-web-验收与上游落地)。未安装到现用 profile。
 
 - 纪律补齐：[AGENTS.md](AGENTS.md) 加入目标与 todo、现场证据、never 不填提权参数、失败止损、脏文件保护、独立只读验收、推送/发布/安装授权、usage 真实性；[docs/releasing.md](docs/releasing.md) 与 [docs/local-dev-link.md](docs/local-dev-link.md) 去掉无条件提权提示和危险还原指引。
 - 审计刷新：固定 telemetry `11:47:17.406Z` 与捕获日志 `11:47:38.057Z` 两个截止，记录完整窗口、715 增量、fallback、通信、reported-error 和样本边界，见 [审计报告][审计]。

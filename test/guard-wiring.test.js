@@ -158,6 +158,36 @@ test("mandatory先于auto、allow回退和所有tolerance，never阻止真实文
   }
 });
 
+test("SRM collaboration status cannot satisfy DE mandatory approval", async () => {
+  const env = await fixture({ approval: "never", sandbox: "danger-full-access", config: {
+    resourceCollaborationEnabled: true, guardDeferOutsideWorkspace: false, guardFallback: "allow",
+  } });
+  let peerReads = 0;
+  try {
+    // Trusted status-service discovery may see this name, but guard hooks must
+    // not ask it for policy. No network, real approval, or provider side effect.
+    Object.defineProperty(env.services, "dshSessionResourceManagerStatus", { configurable: true, get() {
+      peerReads++;
+      return { capabilities: () => ({ major: 1, minor: 1, enabled: true, mode: "enforce", generation: "fixture",
+        implementationVersion: "0.1-fixture", providers: ["fs.file"], evidenceKinds: ["owner-bound"],
+        shortcutActive: true, runtimeDiagnostics: { canGrant: true, enforcement: "verified" } }) };
+    } });
+    for (const enabled of [true, false]) {
+      env.config.resourceCollaborationEnabled = enabled;
+      const { decision } = await env.run("write", { file_path: join(env.root, "..", "not-authorized.txt"), content: "fixture" });
+      assert.equal(decision.kind, "deny");
+      const audit = env.records.at(-1).audit;
+      assert.equal(audit.mandatory.status, "requires_approval");
+      assert.equal(audit.reasonCode, "approval-policy-never");
+      assert.equal(audit.policyBlockReason, "write-outside-authorized-workspace");
+    }
+    assert.equal(peerReads, 0);
+    assert.equal(env.modelCalls, 0);
+    assert.equal(env.fallbackCalls, 0);
+    assert.equal(env.sideEffects, 0);
+  } finally { await env.cleanup(); }
+});
+
 test("known查询、任务板和同tree委派不受模型误报影响，不触发网络审核", async () => {
   const env = await fixture({ choice: "high", injection: 1 });
   try {

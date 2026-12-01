@@ -19,8 +19,8 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 
 import { apply } from "../lib/index.js";
@@ -109,13 +109,16 @@ function setup(options = {}) {
     logger: { info() {}, warn() {}, debug() {} },
     on() {},
     get(name) {
-      return name === "connection" ? connection : undefined;
+      return name === "connection" ? connection : options.services?.get(name);
     },
+    provide(name, value) { options.services?.set(name, value); },
     inject(_names, fn) {
       fn();
     },
     plugin() {},
-    effect() {},
+    effect(start, label) {
+      if (options.effects) options.effects.set(label, start());
+    },
   };
   apply(ctx, {});
 
@@ -146,6 +149,222 @@ async function getStatus(routes) {
   return { status: res.status, data: await res.json() };
 }
 
+test("DE boot does not publish default collaboration before the first config observation", async () => {
+  for (const [seedConfig, expected] of [[undefined, true],
+    ["enabled: true\npointAuthorize: enforce\nserverProvider: false\nresourceCollaborationEnabled: false\n", false]]) {
+    const services = new Map();
+    const f = setup({ services, seedConfig });
+    let peerReads = 0;
+    services.set("dshSessionResourceManagerStatus", { capabilities() { peerReads++; return undefined; } });
+    try {
+      const publisher = services.get("dshDecisionEngineResourceStatus");
+      const bootCapabilities = publisher.capabilities();
+      const bootStatus = publisher.status();
+      const bootReads = peerReads;
+      const status = await f.routes["/api/decision-engine/resource-status"].fetch(new Request("http://localhost/api/decision-engine/resource-status"));
+      assert.equal(bootCapabilities, undefined);
+      assert.deepEqual(bootStatus, { state: "local-unavailable", shortcutActive: false });
+      assert.equal(bootReads, 0);
+      assert.equal(status.status, 200);
+      assert.equal((await status.json()).resourceCollaborationEnabled, expected);
+      assert.equal(publisher.capabilities().enabled, expected);
+      assert.equal(peerReads, expected ? 1 : 0);
+      assert.deepEqual(f.decisionCalls, []);
+      assert.deepEqual(f.serverCalls, []);
+    } finally { f.restore(); }
+  }
+});
+
+test("status exposes live SRM discovery without changing DE modes or making decisions", async () => {
+  const services = new Map();
+  const f = setup({ services, seedConfig: "enabled: true\npointAuthorize: enforce\nserverProvider: false\n" });
+  try {
+    const de = services.get("dshDecisionEngineResourceStatus");
+    assert.equal(typeof de?.capabilities, "function");
+    const missing = (await getStatus(f.routes)).data;
+    assert.deepEqual(missing.resourceCollaboration, { state: "no-active-peer", shortcutActive: false });
+    services.set("dshSessionResourceManagerStatus", { capabilities: () => ({
+      major: 1, minor: 0, generation: "fixture", implementationVersion: "0.1.0-dev.1", enabled: false,
+      mode: "off", providers: [], evidenceKinds: [], opaque: "never published",
+    }) });
+    const seen = (await getStatus(f.routes)).data;
+    assert.equal(seen.resourceCollaboration.state, "disabled-by-peer");
+    assert.equal(seen.resourceCollaboration.peerVersion, "0.1.0-dev.1");
+    assert.equal(seen.resourceCollaboration.opaque, undefined);
+    assert.equal(seen.resourceCollaboration.generation, undefined);
+    assert.equal(seen.resourceCollaboration.shortcutActive, false);
+    assert.deepEqual(seen.points, missing.points);
+    services.delete("dshSessionResourceManagerStatus");
+    assert.equal((await getStatus(f.routes)).data.resourceCollaboration.state, "no-active-peer");
+    assert.equal(f.decisionCalls.length, 0);
+    assert.equal(f.serverCalls.length, 0);
+  } finally { f.restore(); }
+});
+
+test("collaboration-only status polls never refresh the server model provider or expose other status fields", async () => {
+  const services = new Map();
+  const f = setup({ services, seedConfig: "enabled: true\npointAuthorize: enforce\nserverProvider: true\n" });
+  const poll = async () => {
+    const res = await f.routes["/api/decision-engine/resource-status"].fetch({
+      method: "GET", url: "http://localhost/api/decision-engine/resource-status",
+    });
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get("cache-control"), "no-store");
+    return res.json();
+  };
+  try {
+    const absence = await poll();
+    assert.deepEqual(absence, { resourceCollaborationEnabled: true,
+      resourceCollaboration: { state: "no-active-peer", shortcutActive: false } });
+    services.set("dshSessionResourceManagerStatus", { capabilities: () => ({ enabled: true, mode: "off", generation: "fixture",
+      major: 1, minor: 0, implementationVersion: "0.1.0-test", providers: [], evidenceKinds: [], sensitive: "not returned" }) });
+    const present = await poll();
+    assert.equal(present.resourceCollaboration.state, "mode-off");
+    assert.equal(present.resourceCollaboration.peerVersion, "0.1.0-test");
+    assert.equal(present.resourceCollaboration.generation, undefined);
+    assert.equal(present.resourceCollaboration.sensitive, undefined);
+    services.delete("dshSessionResourceManagerStatus");
+    assert.deepEqual(await poll(), absence);
+    assert.equal(f.serverCalls.length, 0);
+    assert.equal(f.decisionCalls.length, 0);
+  } finally { f.restore(); }
+});
+
+test("missing or malformed DE configuration invalidates HTTP and Cordis collaboration without changing guard modes", async () => {
+  const services = new Map();
+  const f = setup({ services, seedConfig: "enabled: true\npointAuthorize: enforce\nserverProvider: false\nresourceCollaborationEnabled: true\n" });
+  const poll = () => f.routes["/api/decision-engine/resource-status"].fetch({ method: "GET", url: "http://localhost/api/decision-engine/resource-status" });
+  let peerReads = 0;
+  services.set("dshSessionResourceManagerStatus", { capabilities() {
+    peerReads++;
+    return { enabled: true, mode: "off", generation: "fixture", major: 1, minor: 0, implementationVersion: "1.0-fixture", providers: [], evidenceKinds: [] };
+  } });
+  try {
+    const good = (await getStatus(f.routes)).data;
+    assert.equal(good.resourceCollaboration.state, "mode-off");
+    assert.equal(good.points.authorize, "enforce");
+    const publisher = services.get("dshDecisionEngineResourceStatus");
+    const published = publisher.capabilities();
+    assert.equal(published.enabled, true);
+    assert.equal(published.minor, 0);
+    const originalReads = peerReads;
+    assert.equal(dirname(resolve(f.configPath)), f.dataDir);
+    assert.equal(resolve(f.configPath), join(f.home, "plugins", "dsh-decision-engine", "config.yml"));
+    rmSync(f.configPath);
+    const unavailable = await poll();
+    assert.equal(unavailable.status, 503);
+    assert.deepEqual(await unavailable.json(), { code: "DE_RESOURCE_STATUS_UNCONFIRMED" });
+    assert.equal(publisher.capabilities(), undefined);
+    assert.deepEqual(publisher.status(), { state: "local-unavailable", shortcutActive: false });
+    const oldPolicy = (await getStatus(f.routes)).data;
+    assert.deepEqual(oldPolicy.points, good.points);
+    assert.equal(oldPolicy.resourceCollaborationEnabled, undefined);
+    assert.deepEqual(oldPolicy.resourceCollaboration, { state: "local-unavailable", shortcutActive: false });
+    writeFileSync(f.configPath, "not a settings line\n", { flag: "wx" });
+    assert.equal((await poll()).status, 503);
+    assert.equal(peerReads, originalReads);
+    writeFileSync(f.configPath, "enabled: true\npointAuthorize: enforce\nserverProvider: false\nresourceCollaborationEnabled: \"false\"\n");
+    assert.equal((await poll()).status, 503);
+    assert.equal(publisher.capabilities(), undefined);
+    assert.equal(peerReads, originalReads);
+    writeFileSync(f.configPath, "enabled: true\npointAuthorize: enforce\nserverProvider: false\nresourceCollaborationEnabled: false\n");
+    const recovered = await poll();
+    assert.equal(recovered.status, 200);
+    assert.notEqual(publisher.capabilities().generation, published.generation);
+    assert.equal(publisher.capabilities().enabled, false);
+    assert.deepEqual(await recovered.json(), { resourceCollaborationEnabled: false,
+      resourceCollaboration: { state: "disabled-locally", shortcutActive: false } });
+    assert.equal(peerReads, originalReads);
+    assert.equal(f.decisionCalls.length, 0);
+    assert.equal(f.serverCalls.length, 0);
+  } finally { f.restore(); }
+});
+
+test("DE resource status cancellation or unload during config reload never consults the peer", async () => {
+  const services = new Map();
+  const effects = new Map();
+  const f = setup({ services, effects, seedConfig: "enabled: true\npointAuthorize: enforce\nserverProvider: false\nresourceCollaborationEnabled: true\n" });
+  const route = f.routes["/api/decision-engine/resource-status"];
+  const poll = (signal) => route.fetch(new Request("http://localhost/api/decision-engine/resource-status", { signal }));
+  let peerReads = 0;
+  services.set("dshSessionResourceManagerStatus", { capabilities() {
+    peerReads++;
+    return { enabled: true, mode: "off", generation: "fixture", major: 1, minor: 0, implementationVersion: "1.0-fixture", providers: [], evidenceKinds: [] };
+  } });
+  try {
+    assert.equal((await poll()).status, 200);
+    assert.equal(peerReads, 1);
+    const controller = new AbortController();
+    const inFlight = poll(controller.signal);
+    controller.abort();
+    for (const cancelled of [await inFlight, await poll(AbortSignal.abort())]) {
+      assert.equal(cancelled.status, 408);
+      assert.equal(cancelled.headers.get("cache-control"), "no-store");
+      assert.deepEqual(await cancelled.json(), { code: "DE_RESOURCE_STATUS_REQUEST_CANCELLED" });
+    }
+    assert.equal(peerReads, 1);
+    const unloading = poll();
+    effects.get("DE resource status route lifetime")();
+    for (const unavailable of [await unloading, await poll()]) {
+      assert.equal(unavailable.status, 503);
+      assert.deepEqual(await unavailable.json(), { code: "DE_RESOURCE_STATUS_UNCONFIRMED" });
+    }
+    assert.equal(peerReads, 1);
+    assert.deepEqual(f.decisionCalls, []);
+    assert.deepEqual(f.serverCalls, []);
+  } finally { f.restore(); }
+});
+
+test("DE does not publish a preference when its status publisher is retired in the peer call", async () => {
+  const services = new Map(), effects = new Map();
+  const f = setup({ services, effects, seedConfig: "enabled: true\npointAuthorize: enforce\nserverProvider: false\nresourceCollaborationEnabled: true\n" });
+  const route = f.routes["/api/decision-engine/resource-status"];
+  const get = () => route.fetch(new Request("http://localhost/api/decision-engine/resource-status"));
+  let peerReads = 0;
+  services.set("dshSessionResourceManagerStatus", { capabilities() {
+    peerReads++;
+    effects.get("DE resource status lifetime")();
+    return { enabled: true, mode: "off", generation: "retiring-fixture", major: 1, minor: 0,
+      implementationVersion: "1.0-fixture", providers: [], evidenceKinds: [] };
+  } });
+  try {
+    const response = await get();
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), { resourceCollaboration: { state: "local-unavailable", shortcutActive: false } });
+    const full = await getStatus(f.routes);
+    assert.equal(full.status, 200);
+    assert.equal(full.data.resourceCollaborationEnabled, undefined);
+    assert.deepEqual(full.data.resourceCollaboration, { state: "local-unavailable", shortcutActive: false });
+    assert.equal(peerReads, 1);
+    assert.deepEqual(f.decisionCalls, []);
+    assert.deepEqual(f.serverCalls, []);
+  } finally { f.restore(); }
+});
+
+test("DE collaboration generation changes across an unobserved invalid configuration gap", async () => {
+  const services = new Map();
+  const seedConfig = "enabled: true\npointAuthorize: enforce\nserverProvider: false\nresourceCollaborationEnabled: true\n";
+  const f = setup({ services, seedConfig });
+  const poll = () => f.routes["/api/decision-engine/resource-status"].fetch({ method: "GET", url: "http://localhost/api/decision-engine/resource-status" });
+  try {
+    assert.equal((await poll()).status, 200);
+    const publisher = services.get("dshDecisionEngineResourceStatus");
+    const before = publisher.capabilities();
+    writeFileSync(f.configPath, "# Incomplete editor write\n");
+    utimesSync(f.configPath, 1000, 1000);
+    assert.equal((await poll()).status, 503);
+    // Nobody asks the Cordis publisher while the new settings are invalid.
+    writeFileSync(f.configPath, seedConfig);
+    utimesSync(f.configPath, 1001, 1001);
+    assert.equal((await poll()).status, 200);
+    const after = publisher.capabilities();
+    assert.notEqual(after.generation, before.generation);
+    assert.deepEqual({ ...after, generation: before.generation }, before);
+    assert.equal(f.decisionCalls.length, 0);
+    assert.equal(f.serverCalls.length, 0);
+  } finally { f.restore(); }
+});
+
 /** 走一次 PUT /config。 */
 async function putConfig(routes, body) {
   const res = await routes["/api/decision-engine/config"].fetch({
@@ -157,6 +376,55 @@ async function putConfig(routes, body) {
   });
   return { status: res.status, data: await res.json() };
 }
+
+test("SRM preference saves and rejects malformed input without changing authorization", async () => {
+  const services = new Map();
+  const f = setup({ services, seedConfig: "enabled: true\npointAuthorize: enforce\nserverProvider: false\n" });
+  let peerCalls = 0;
+  services.set("dshSessionResourceManagerStatus", { capabilities() {
+    peerCalls++;
+    return { enabled: true, mode: "observe", major: 1, minor: 0, implementationVersion: "0.1.0-dev.1",
+      generation: "fixture", providers: ["dsh.job"], evidenceKinds: [] };
+  } });
+  try {
+    const before = (await getStatus(f.routes)).data;
+    assert.equal(before.resourceCollaborationEnabled, true);
+    const original = readFileSync(f.configPath, "utf8");
+    assert.equal((await putConfig(f.routes, { resourceCollaborationEnabled: "false" })).status, 400);
+    assert.equal(readFileSync(f.configPath, "utf8"), original);
+    const count = peerCalls;
+    const off = await putConfig(f.routes, { resourceCollaborationEnabled: false });
+    assert.equal(off.status, 200);
+    const withoutPreference = (yaml) => yaml.replace(/^resourceCollaborationEnabled: [^\n]*\n?/m, "").trimEnd();
+    assert.equal(withoutPreference(readFileSync(f.configPath, "utf8")), withoutPreference(original));
+    assert.equal(off.data.resourceCollaboration.state, "disabled-locally");
+    assert.equal((await getStatus(f.routes)).data.resourceCollaborationEnabled, false);
+    assert.equal(peerCalls, count);
+    assert.equal(off.data.resourceCollaboration.shortcutActive, false);
+    assert.deepEqual(off.data.points, before.points);
+    const on = await putConfig(f.routes, { resourceCollaborationEnabled: true });
+    assert.equal(on.status, 200);
+    assert.equal(on.data.resourceCollaboration.state, "no-shared-capabilities");
+    assert.equal(on.data.resourceCollaborationEnabled, true);
+    assert.deepEqual(on.data.points, before.points);
+    assert.equal(f.decisionCalls.length, 0);
+    assert.equal(f.serverCalls.length, 0);
+  } finally { f.restore(); }
+});
+
+test("SRM-only preference does not validate or rewrite an unrelated broken provider configuration", async () => {
+  const f = setup({ seedConfig: "provider: custom\nserverProvider: false\npointAuthorize: enforce\n" });
+  try {
+    const mixed = await putConfig(f.routes, { resourceCollaborationEnabled: false, provider: "custom" });
+    assert.equal(mixed.status, 400);
+    const preference = await putConfig(f.routes, { resourceCollaborationEnabled: false });
+    assert.equal(preference.status, 200);
+    assert.equal(preference.data.provider, "custom");
+    assert.equal(preference.data.providerValid, false);
+    assert.equal(preference.data.resourceCollaborationEnabled, false);
+    assert.match(readFileSync(f.configPath, "utf8"), /^pointAuthorize: enforce$/m);
+  } finally { f.restore(); }
+});
 
 /** 走一次 POST /server-provider（强制刷新）。 */
 async function postRefresh(routes) {

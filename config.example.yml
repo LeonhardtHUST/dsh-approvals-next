@@ -434,6 +434,10 @@ pointCotTranslate: off
 # 只有 enabled=true、guardEnabled=true、pointAuthorize=enforce 才真正拦截。
 guardPolicyMode: enforce
 
+# 可选 SRM 协同：仅交换就绪状态，不消费授权证据，也不影响工具审查。
+# 无活动对端时独立运行；false 停止 DE 向 SRM 查询状态。
+# resourceCollaborationEnabled: true
+
 # 自动审查（宿主 auto 或 tolerance=autonomous）的软性 ask 和建议失败时：
 # model   指定宿主注册的 provider / model / reasoning effort
 # session 沿用当前会话 request/header 的模型和 reasoning effort（默认）

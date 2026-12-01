@@ -304,6 +304,86 @@ test("中文：宿主语言为 zh 时保持原样中文界面", async () => {
   assert.ok(text.includes("启用守卫"), `中文界面应显示「启用守卫」，实际：\n${text.slice(0, 1200)}`);
 });
 
+test("SRM collaboration row shows localized read-only status and the reported peer version", async () => {
+  for (const [lang, title, detail] of [
+    ["en", "Multi-plugin collaboration", "Collaboration disabled by peer"],
+    ["zh", "多插件协同", "对端协同已关闭"],
+  ]) {
+    const { text } = await renderLang({ lang, slots: {
+      [SLOTS.status]: { ...stateWith(), resourceCollaboration: { state: "disabled-by-peer", peerVersion: "0.1.0-dev.1", shortcutActive: false } },
+      [SLOTS.decisions]: decisionsFixture,
+    } });
+    assert(text.includes(title));
+    assert(text.includes(detail));
+    assert(text.includes("0.1.0-dev.1"));
+  }
+});
+
+test("SRM runtime status renders as advisory only and falls back safely for older or malformed peers", async () => {
+  const runtime = { integration: "off", writableRootApi: "present", fs: "mode-advertised", shell: "unknown", enforcement: "unconfirmed", canGrant: false,
+    root: "must-not-render" };
+  const peer = { state: "mode-off", peerMajor: 1, peerMinor: 1, peerVersion: "0.1.0-fixture", shortcutActive: false, peerRuntime: runtime };
+  const render = (lang, resourceCollaboration) => renderLang({ lang, slots: {
+    [SLOTS.status]: stateWith({ resourceCollaboration }), [SLOTS.decisions]: decisionsFixture,
+  } });
+  const en = await render("en", peer);
+  assert.match(en.text, /Peer runtime diagnostics/u);
+  assert.match(en.text, /filesystem advertised; shell unconfirmed/u);
+  assert.match(en.text, /enforcement is unconfirmed, and authorization is unchanged/u);
+  assert.doesNotMatch(en.text, /must-not-render/u);
+  const zh = await render("zh", peer);
+  assert.match(zh.text, /对端运行时诊断/u);
+  assert.match(zh.text, /实际强制未确认，不参与授权/u);
+  for (const overridden of [{ ...peer, peerMinor: 0 }, { ...peer, peerRuntime: { ...runtime, canGrant: true } },
+    { ...peer, peerRuntime: { ...runtime, fs: { toString: null } } }]) {
+    const legacy = await render("en", overridden);
+    assert.match(legacy.text, /No usable runtime diagnostics received/u);
+    assert.doesNotMatch(legacy.text, /Backend mode advertisement/u);
+  }
+  const missing = await render("en", { ...peer, state: "no-active-peer" });
+  assert.doesNotMatch(missing.text, /Peer runtime diagnostics/u);
+});
+
+test("SRM collaboration switch writes only its preference and disables unready or incompatible peers", async () => {
+  const switchOf = (node) => {
+    if (node?.props?.["aria-label"] === "Enable read-only collaboration") return node;
+    for (const child of node?.children ?? []) {
+      const found = switchOf(child);
+      if (found) return found;
+    }
+  };
+  const render = (state, extra = {}, enabled = true) => renderLang({ lang: "en", slots: {
+    [SLOTS.status]: stateWith({ resourceCollaborationEnabled: enabled, resourceCollaboration: { state, shortcutActive: false, ...extra } }),
+    [SLOTS.decisions]: decisionsFixture,
+  } });
+  for (const state of ["no-active-peer", "peer-unavailable"]) assert.equal(switchOf((await render(state)).tree)?.props.disabled, true);
+  const incompatible = await render("protocol-incompatible", { peerVersion: "0.1.2", peerMajor: 2, peerMinor: 3 });
+  assert.equal(switchOf(incompatible.tree)?.props.disabled, true);
+  assert.match(incompatible.text, /supports protocol 1/u);
+  assert.match(incompatible.text, /Peer 0\.1\.2 · protocol 2\.3/u);
+  const compatible = await render("mode-off", { peerVersion: "0.1.0-dev.1", peerMajor: 1, peerMinor: 0 });
+  const enabledSwitch = switchOf(compatible.tree);
+  assert.equal(enabledSwitch?.props.disabled, false);
+  assert.equal(enabledSwitch?.props["aria-pressed"], true);
+  const off = switchOf((await render("disabled-locally", {}, false)).tree);
+  assert.equal(off?.props.disabled, false);
+  const requests = [];
+  const original = globalThis.fetch;
+  globalThis.fetch = async (path, init) => {
+    requests.push([path, init.method, JSON.parse(init.body)]);
+    return new Response(init.body);
+  };
+  try {
+    await enabledSwitch.props.onClick();
+    await off.props.onClick();
+    await switchOf(incompatible.tree).props.onClick();
+  } finally { globalThis.fetch = original; }
+  assert.deepEqual(requests, [
+    ["/api/decision-engine/config", "PUT", { resourceCollaborationEnabled: false }],
+    ["/api/decision-engine/config", "PUT", { resourceCollaborationEnabled: true }],
+  ]);
+});
+
 test("宿主没有 locale 服务时按浏览器语言（显式 en-US → 英文）", async () => {
   // 浏览器语言必须**显式给成 en-US**，不能依赖运行环境：Node 26 的
   // `navigator.language` 跟随系统（中文机器上是 zh-CN），那样这条用例在
