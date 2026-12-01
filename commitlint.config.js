@@ -1,5 +1,7 @@
 export default {
   extends: ["@commitlint/config-angular"],
+  // Generated Git subjects and bare version subjects must obey the same local rule.
+  defaultIgnores: false,
   plugins: [{
     rules: {
       "subject-has-han": ({ subject }) => [

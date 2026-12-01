@@ -34,8 +34,8 @@
 
 - 使用 Vite+ (`vp`) 管理仓库依赖和任务；现有 Node.js 测试通过 `vp run test` 执行，接线检查用 `vp run verify:wiring`，不擅自迁移测试框架。
 - 按可审查阶段及时自动提交，不积压无关更改；推送和发布必须先拿到用户明确授权，本机 DSH 插件安装/更新与修改全局配置另需授权。
-- 提交遵循 Angular commit convention，提交说明使用简体中文且必须包含汉字。
-- commitlint 通过仓库的 Vite+ commit-msg hook 校验提交格式与汉字约束。
+- 提交遵循 Angular commit convention，提交说明使用简体中文且必须包含汉字。默认消息豁免关闭；合并、回退、版本类提交也必须使用合规主题。
+- 每个完成定向验证的切片，队长审查 diff 后自动本地提交，不与用户未提交差异混入同一提交。使用仓库本地 Commitlint 及 `@commitlint/config-angular`，由 Vite+ `commit-msg` hook 强制检查 Angular convention 与主题含汉字；依赖或钩子未就绪、校验失败或 Host 拒绝时停止，不绕过钩子、不装全局依赖。
 - 提交前看 `git status` 和 `git diff`，只提交本任务范围内的文件；用户未提交的 bench 修改、旧 tarball 等脏文件不得用 reset/checkout 覆盖。
 - 多代理共享文件系统时按不重叠文件范围分工，提交前审查 diff 并运行相关测试。
 - 改动尽量小步、可回滚，一次提交只做一件事。
