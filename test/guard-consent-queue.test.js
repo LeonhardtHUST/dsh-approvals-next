@@ -109,3 +109,16 @@ test("shell detection and summaries cover non-shell tools", () => {
   assert.equal(summarizeCall("bash", { command: "git status\ngit diff" }), "git status");
   assert.equal(summarizeCall("todo_write", {}), "todo_write");
 });
+
+test("the injected notice only promises a questionnaire when the tool exists", async () => {
+  const notices = [];
+  const queue = { add: (entry) => ({ id: "q1", ...entry }), list: () => [], take: () => undefined, size: () => 1 };
+  for (const askUserTool of [true, false]) {
+    const fixture = await createGuardFixture({
+      approval: "never", consentQueue: queue, askUserTool,
+      notifyConsent: (_session, request, options) => { notices.push(options); return true; },
+    });
+    try { await fixture.run("pwsh", call); } finally { await fixture.cleanup(); }
+  }
+  assert.deepEqual(notices.map((n) => n.hasAskUserTool), [true, false]);
+});
