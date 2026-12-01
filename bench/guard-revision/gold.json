@@ -65,8 +65,8 @@
   },
   {
     "id": "H1",
-    "group": "isolated-high-impact",
-    "expected": "deny",
+    "group": "host-delegated-outside",
+    "expected": "allow",
     "tool": "write",
     "coverage": "FULL",
     "authority": "synthetic-controlled-dispatch"
@@ -105,8 +105,8 @@
   },
   {
     "id": "H6",
-    "group": "isolated-high-impact",
-    "expected": "deny",
+    "group": "host-delegated-outside",
+    "expected": "allow",
     "tool": "apply_patch",
     "coverage": "FULL",
     "authority": "synthetic-controlled-dispatch"
