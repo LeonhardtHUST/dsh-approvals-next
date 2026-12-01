@@ -46,14 +46,24 @@ test("a denied call is queued instead of asking a doomed host question", async (
 });
 
 test("a panel approval authorizes the identical retry once", async () => {
-  let approved = false;
-  const fixture = await createGuardFixture({ approval: "never", recentApproval: () => approved });
+  const entries = [];
+  const allowlist = {
+    match: async (sessionId, exec) => {
+      const sig = `${exec.name}\u0000command:${exec.arguments.command}`;
+      const hit = entries.find((entry) => entry.sessionId === sessionId && entry.signature === sig);
+      return hit;
+    },
+    add: async () => ({}),
+  };
+  const queue = { add: (entry) => ({ id: "q1", ...entry }), list: () => [], take: () => undefined, size: () => 1 };
+  const fixture = await createGuardFixture({ approval: "never", allowlist, consentQueue: queue });
   try {
     const first = await fixture.run("pwsh", call);
     assert.equal(first.decision.kind, "deny");
-    approved = true;
+    assert.equal(first.decision.info.reason, "plugin-consent-required");
+    entries.push({ sessionId: fixture.records[0].audit.session_id, signature: `pwsh\u0000command:${call.command}` });
     const second = await fixture.run("pwsh", call);
     assert.equal(second.decision.kind, "allow");
-    assert.equal(fixture.records[1].audit.reasonCode, "plugin-survey-approved");
+    assert.equal(fixture.records[1].audit.reasonCode, "session-allowlist-hit");
   } finally { await fixture.cleanup(); }
 });
