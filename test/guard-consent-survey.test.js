@@ -113,3 +113,13 @@ test("escalation can be turned off, and transport failures are never escalated",
     assert.equal(asked.length, 0);
   } finally { await fixture.cleanup(); }
 });
+
+test("a cancelled card keeps the original denial instead of aborting the call", async () => {
+  const fixture = await createGuardFixture({ approval: "never", userQuestions: async () => { const e = new Error("aborted"); e.code = "ASK_ABORTED"; throw e; } });
+  try {
+    const { decision } = await fixture.run("pwsh", destructive);
+    assert.equal(decision.kind, "deny");
+    assert.equal(decision.info.reason, "approval-policy-never");
+    assert.equal(fixture.records[0].audit.consent, "cancelled");
+  } finally { await fixture.cleanup(); }
+});
