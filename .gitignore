@@ -15,6 +15,7 @@ analytics.json.tmp
 node_modules/
 .vite-hooks/_/
 .vite/
+.pnpm-store
 node_modules
 .DS_Store
 *.tgz
@@ -27,3 +28,8 @@ site/.env*
 
 # npm 凭据：含 auth token，绝不入库
 .npmrc
+
+# 临时文件与文件夹
+.tmp
+.tmp-*
+tmp-*
