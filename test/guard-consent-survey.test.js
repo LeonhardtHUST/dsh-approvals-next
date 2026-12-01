@@ -134,3 +134,19 @@ test("a scoped-but-not-live agent retries the unscoped request", async () => {
   assert.equal(await requestConsent({ ctx, exec: execOf(), mandatory: {}, reason: "approval-policy-never" }), "approved");
   assert.equal(calls, 2);
 });
+
+test("an immediate retry after a one-shot approval does not ask again", async () => {
+  let asked = 0;
+  const fixture = await createGuardFixture({ approval: "never", userQuestions: async () => { asked += 1; return { answers: [{ selected: [CONSENT_APPROVE] }] }; } });
+  try {
+    const first = await fixture.run("pwsh", destructive);
+    assert.equal(first.decision.kind, "allow");
+    const second = await fixture.run("pwsh", destructive);
+    assert.equal(second.decision.kind, "allow");
+    assert.equal(asked, 1, "the retry must reuse the recent approval");
+    assert.equal(fixture.records[1].audit.reasonCode, "plugin-survey-approved");
+    const other = await fixture.run("pwsh", { command: "rm -rf /tmp/fixture-other", description: "fixture" });
+    assert.equal(other.decision.kind, "allow");
+    assert.equal(asked, 2, "a different command still asks");
+  } finally { await fixture.cleanup(); }
+});
