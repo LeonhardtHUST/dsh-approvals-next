@@ -69,8 +69,7 @@ async function render(slots = {}) {
   const unique = `${source}\n// config-design-${++loadSeq}\n`;
   await import(`data:text/javascript;base64,${Buffer.from(unique).toString("base64")}`);
   assert.equal(typeof component, "function", "loader must register the config component");
-  const entry = component({ view: "page" });
-  return entry.type(entry.props);
+  return component({ close() {} });
 }
 
 function nodes(node, predicate = () => true, out = []) {

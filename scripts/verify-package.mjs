@@ -58,7 +58,9 @@ export function verifyPackageFiles(files, manifest) {
     const registration = files.get(name).toString("utf8").match(/__ModuleLoader__\.load\(\{\s*id:\s*"([^"]+)"/);
     assert.equal(registration?.[1], manifest.name, `Client registration mismatch: ${name}`);
   }
-  assert.ok(files.get("lib/client.js").toString("utf8").includes(`const PACKAGE_NAME = "${manifest.name}"`), "Settings slot points at a different npm package");
+  const client = files.get("lib/client.js").toString("utf8");
+  assert.ok(client.includes('name: "settings.section"'), "Approval Policy settings section missing");
+  assert.ok(!client.includes('name: "plugins.bundle.config"'), "Obsolete plugin settings entry still registered");
   assert.ok(files.get("cordis.patch.yml").toString("utf8").includes(`name: '${manifest.name}'`), "Bundle points at a different npm package");
   for (const name of ["locale/en.json", "locale/zh.json"]) JSON.parse(files.get(name).toString("utf8"));
   for (const [name, data] of files) {

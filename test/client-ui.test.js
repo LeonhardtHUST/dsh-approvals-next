@@ -227,8 +227,7 @@ async function render(status, options = {}) {
 
   function redraw() {
     stateIndex = refIndex = created = effects.length = 0;
-    const entry = component({ view: options.view ?? "page" });
-    const tree = typeof entry?.type === "function" ? entry.type(entry.props) : entry;
+    const tree = component({ close() {} });
     return { tree, text: collectText(tree).join("\n"), controls: collectControls(tree), i18n, effects, created, redraw };
   }
   return redraw();
@@ -3927,16 +3926,13 @@ test("样式表：原生下拉的选项自带不透明底色与主文本色，�
   assert.doesNotMatch(source, /getComputedStyle\(probe\)/);
 });
 
-test("设置首屏只构建加载外壳，摘要不挂载设置 hooks", async () => {
+test("设置首屏只构建加载外壳", async () => {
   const loading = await render(null, { slots: { 4: true } });
   assert.match(loading.text, /正在读取服务端配置/);
   assert.equal(loading.controls.length, 0);
   assert.equal(sectionsOf(loading.tree).length, 0);
   const ready = await render(stateWith({}), { defaultSections: true });
   assert.ok(loading.created < ready.created / 4, `loading=${loading.created}, ready=${ready.created}`);
-  const summary = await render(null, { view: "summary" });
-  assert.equal(summary.tree, "Decision Engine 守卫");
-  assert.equal(summary.effects.length, 0);
 });
 
 test("状态已就绪、决策点仍在加载时可以显示安全档位", async () => {
