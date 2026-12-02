@@ -2556,3 +2556,53 @@ test("审批提交超时不重放，回读前不允许再次操作", async () =>
   assert.ok(findNodes(view.tree, "button").every((button) => !button.props.disabled));
   assert.equal(posts, 1);
 });
+
+// —— 审批卡里的模型意见（结构化 UI，不是原始输出）——
+
+const modelAssessmentPending = {
+  ...approvalB,
+  id: "fixture-model-evidence",
+  summary: "model evidence fixture",
+  modelAssessment: {
+    v: 1,
+    review: {
+      status: "completed", verdict: "deny", model: "reviewer-model", riskLevel: "medium",
+      authorization: "low", rationale: "The destination is unresolved.",
+    },
+    advisory: {
+      status: "valid", model: "decider-model", risk: "medium", confidence: 0.62,
+      probabilities: { low: 0.12, medium: 0.23, high: 0.65 },
+      irreversible: 0.72, taskRelevant: 0.41, injection: 0.08,
+    },
+  },
+};
+
+test("审批卡把模型意见渲染成决策模型/复核模型的结构化 UI", async () => {
+  const view = await renderDecisions({ sessionId: "session-B", consentFetch: () => consentResponse({ pending: [modelAssessmentPending] }) });
+  for (const expected of [
+    "模型意见",
+    "复核模型", "reviewer-model", "建议拒绝", "中风险",
+    "决策模型", "decider-model", "置信度 62%",
+    "低风险 12%", "中风险 23%", "高风险 65%",
+    "不可恢复", "与任务一致", "注入嫌疑",
+    "The destination is unresolved.",
+  ]) assert.match(view.text, new RegExp(expected.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+  // 卡片里是渲染后的 UI，不是服务端下发的原始结构。
+  assert.doesNotMatch(view.text, /modelAssessment|probabilities|"v":1/);
+  assert.doesNotMatch(view.text, /宿主审批不可用，需要你决定这次调用是否放行/);
+});
+
+test("模型意见的英文界面不残留中文，标签随语言切换", async () => {
+  const view = await renderDecisions({ sessionId: "session-B", lang: "en", consentFetch: () => consentResponse({ pending: [modelAssessmentPending] }) });
+  for (const expected of ["Model assessment", "Review model", "Recommends denying", "Decision model", "Confidence 62%", "Irreversible", "Task-relevant", "Injection suspicion"]) {
+    assert.match(view.text, new RegExp(expected));
+  }
+  assert.doesNotMatch(view.text, CJK);
+});
+
+test("没有模型意见时审批卡保持原来的纯文本描述", async () => {
+  const legacy = { ...approvalB, id: "fixture-legacy", explanation: "Host approval is unavailable." };
+  const view = await renderDecisions({ sessionId: "session-B", consentFetch: () => consentResponse({ pending: [legacy] }) });
+  assert.match(view.text, /Host approval is unavailable\./);
+  assert.doesNotMatch(view.text, /模型意见/);
+});

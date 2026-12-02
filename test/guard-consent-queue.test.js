@@ -287,6 +287,40 @@ test("a panel approval of a non-shell tool consumes a grant with its real argume
   } finally { await fixture.cleanup(); }
 });
 
+test("queued entries carry the structured model assessment for the approval card", async () => {
+  const added = [];
+  const queue = { add: (entry) => { added.push(entry); return { id: "q1", ...entry }; }, list: () => [], take: () => undefined, decision: () => undefined, size: () => 1 };
+  // The fallback reviewer denies, which is what escalates this call to the panel.
+  const fixture = await createGuardFixture({ approval: "never", choice: "medium", reviewAction: "deny", reviewRationale: "The destination is unresolved.", consentQueue: queue });
+  try {
+    const { decision } = await fixture.run("bash", { command: "node -e 'console.log(1)'", description: "fixture opaque" });
+    assert.equal(decision.kind, "deny");
+    assert.equal(added.length, 1);
+    const evidence = added[0].modelAssessment;
+    assert.equal(evidence.v, 1);
+    assert.equal(evidence.advisory.status, "valid");
+    assert.equal(evidence.advisory.risk, "medium");
+    assert.deepEqual(evidence.advisory.probabilities, { low: 0.2, medium: 0.6, high: 0.2 });
+    assert.equal(evidence.advisory.model, "advisory");
+    assert.equal(evidence.review.status, "completed");
+    assert.equal(evidence.review.verdict, "deny");
+    assert.equal(evidence.review.model, "review");
+    assert.equal(evidence.review.rationale, "The destination is unresolved.");
+    assert.ok(JSON.stringify(evidence).length <= 2048);
+    // 卡片里的理由是公开投影产物，原始答案结构/路由字段没有跟着进队列。
+    assert.doesNotMatch(JSON.stringify(added[0]), /"answers"|raw_class_probabilities/);
+  } finally { await fixture.cleanup(); }
+});
+
+test("the consent list exposes the model assessment without leaking the raw entry", () => {
+  const queue = createConsentQueue();
+  const assessment = { v: 1, review: { status: "completed", verdict: "deny", rationale: "Unresolved destination." } };
+  queue.add({ sessionId: "s1", tool: "fixture", signature: "fixture\u0000args:x", label: "l", modelAssessment: assessment });
+  const [item] = queue.list("s1");
+  assert.deepEqual(item.modelAssessment, assessment);
+  assert.equal(item.signature, undefined, "list() still hides the allowlist signature");
+});
+
 test("rejected inbox injection is diagnosed without writing a session event", () => {
   const diagnostics = [];
   const { notifyConsent, notifyConfirmRequired } = createGuardNoticeDelivery({ diagnostics: (row) => diagnostics.push(row) });
