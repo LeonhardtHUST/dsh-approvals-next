@@ -6,6 +6,8 @@ import { createRequire } from "node:module";
 import { resolve } from "node:path";
 import { setImmediate } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
+import { createConsentQueue } from "../lib/guard/consent-queue.js";
+import { PANEL_ACKNOWLEDGE } from "../lib/guard/consent.js";
 
 const [pipelinePath, listenerPath] = process.argv.slice(2);
 assert.ok(pipelinePath, "pass the installed dsh-tools pipeline module path");
@@ -13,7 +15,7 @@ const { ToolExecutionPipeline, executeToolBatch } = await import(pathToFileURL(r
 const { mountGuard } = await import(listenerPath
   ? pathToFileURL(resolve(listenerPath)).href : new URL("../lib/guard/listener.js", import.meta.url));
 
-function fixture({ mode = "danger-full-access", approval = "never", guardEnabled = true, rejectRead = false, receipt = false } = {}) {
+function fixture({ mode = "danger-full-access", approval = "never", guardEnabled = true, rejectRead = false, receipt = false, survey } = {}) {
   const hooks = new Map();
   const audits = [], events = [], dispatched = [], requests = [];
   const workspace = "/virtual-workspace";
@@ -59,6 +61,7 @@ function fixture({ mode = "danger-full-access", approval = "never", guardEnabled
   const agent = { id: "fixture-session", session: { id: "fixture-session", header: { cwd: workspace }, snapshotEvents: () => events,
     append(type, data) { messages.push({ type, data }); return { seq: messages.length }; },
   } };
+  if (survey) services.userQuestions = survey.serviceFor(agent);
   const pipeline = new ToolExecutionPipeline(ctx, rejectRead ? {
     reject: (name) => name === "list_agents" ? new Error("fixture host pre-dispatch rejection") : undefined,
   } : {});
@@ -66,6 +69,7 @@ function fixture({ mode = "danger-full-access", approval = "never", guardEnabled
     getConfig: () => ({ enabled: true, guardPolicyMode: "enforce", guardCallerReceipt: receipt }), reloadOwnConfig: async () => {},
     effectivePointModes: () => ({ authorize: "enforce" }), client: {},
     logDecision: async ({ audit }) => audits.push(audit), recordGuardDetail() {},
+    ...(survey === undefined ? {} : { consentQueue: survey.queue }),
   });
   return { audits, dispatched, requests, messages, async batch(name, args) {
     await executeToolBatch({ calls: [{ id: "fixture-call", name, arguments: JSON.stringify(args) }],
@@ -220,4 +224,45 @@ try {
   fiber.dispose();
 }
 
-console.log("Host pipeline: 10 scenarios, installed-runtime adapter capture and scoped registry contrast passed; no real side effects or model requests");
+// Real host pipeline and questions service. Only the browser answerer is stubbed.
+const { UserQuestionService } = await hostModule("@deepseek-ai/dsh-user-questions");
+const queue = createConsentQueue();
+const opened = Promise.withResolvers();
+const reply = Promise.withResolvers();
+let answererScope;
+const baseQuestions = new Context();
+const questionFiber = baseQuestions.plugin(UserQuestionService);
+try {
+  await setImmediate();
+  const waitEnv = fixture({ mode: "workspace-write", approval: "never", receipt: true, survey: {
+    queue,
+    serviceFor(agent) {
+      baseQuestions.provide("agents", { get: (id) => id === agent.id ? agent : undefined });
+      answererScope = createScope(baseQuestions, agent);
+      answererScope.ctx.on("user-questions/request", (request) => { opened.resolve(request); return reply.promise; });
+      return baseQuestions.userQuestions;
+    },
+  } });
+  let completed = false;
+  const blocked = waitEnv.batch("write", { ...write, sandbox_permissions: "danger-full-access" }).then((result) => { completed = true; return result; });
+  const questionRequest = await Promise.race([opened.promise, blocked.then(() => assert.fail("returned without opening the survey"))]);
+  assert.equal(questionRequest.agent.session.id, "fixture-session");
+  const [question] = questionRequest.questions;
+  assert.equal(question.intent, undefined);
+  assert.equal(queue.list("fixture-session").length, 1);
+  await setImmediate();
+  assert.equal(completed, false, "tool batch advanced before the user answered");
+  assert.deepEqual(waitEnv.requests, [], "native approval must not be called in never mode");
+  assert.deepEqual(waitEnv.dispatched, []);
+  reply.resolve({ answers: [{ id: question.id, selected: [PANEL_ACKNOWLEDGE] }] });
+  const result = await blocked;
+  assert.equal(result.message.isError, true);
+  assert.match(result.message.content[0].text, /await_plugin_consent/);
+  assert.equal(queue.list("fixture-session").length, 1, "survey acknowledgement is not an approval");
+  assert.deepEqual(waitEnv.dispatched, []);
+} finally {
+  await answererScope?.dispose();
+  await questionFiber.dispose();
+}
+
+console.log("Host pipeline: installed runtime, registry and blocking never-mode survey passed (in-memory answerer; no body dispatch)");

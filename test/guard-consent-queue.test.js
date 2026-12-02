@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createConsentQueue, detectShell, summarizeCall } from "../lib/guard/consent-queue.js";
+import { PANEL_ACKNOWLEDGE, PANEL_STOP } from "../lib/guard/consent.js";
+import { createGuardNoticeDelivery } from "../lib/guard/notices.js";
 import { createGuardFixture } from "./helpers/guard-fixture.js";
 
 const call = { command: "rm -rf /tmp/fixture-queue", description: "fixture" };
@@ -68,15 +70,16 @@ test("a panel approval authorizes the identical retry once", async () => {
   } finally { await fixture.cleanup(); }
 });
 
-test("queueing injects a notice that drives the agent into the blocking survey", async () => {
+test("without a question provider, queueing still routes a notice to the calling agent", async () => {
   const notices = [];
   const queue = { add: (entry) => ({ id: "q9", ...entry }), list: () => [], take: () => undefined, size: () => 1 };
-  const fixture = await createGuardFixture({ approval: "never", consentQueue: queue, notifyConsent: (_session, request) => { notices.push(request); return true; } });
+  const fixture = await createGuardFixture({ approval: "never", consentQueue: queue, notifyConsent: (agent, request) => { notices.push({ ...request, caller: agent.session.id }); return true; } });
   try {
     await fixture.run("pwsh", call);
     assert.equal(notices.length, 1);
     assert.equal(notices[0].id, "q9");
     assert.equal(notices[0].tool, "pwsh");
+    assert.equal(notices[0].caller, fixture.root);
   } finally { await fixture.cleanup(); }
 });
 
@@ -147,4 +150,55 @@ test("notice messages satisfy the host's user/message validation", async () => {
   assert.match(withTool, /ask_user_question/);
   assert.doesNotMatch(withoutTool, /ask_user_question/);
   assert.match(withoutTool, /Approvals tab/);
+});
+
+for (const selected of [PANEL_ACKNOWLEDGE, PANEL_STOP]) {
+  test(`the generic session survey blocks until answered (${selected}) but never grants a call`, async () => {
+    const queue = createConsentQueue();
+    const notices = [], diagnostics = [];
+    const { notifyConsent } = createGuardNoticeDelivery({ diagnostics: (row) => diagnostics.push(row) });
+    let opened, respond;
+    const shown = new Promise((resolve) => { opened = resolve; });
+    const answer = new Promise((resolve) => { respond = resolve; });
+    const fixture = await createGuardFixture({ approval: "never", consentQueue: queue, notifyConsent,
+      injectNotice: (message) => notices.push(message), userQuestions: (request) => { opened(request); return answer; },
+    });
+    try {
+      let finished = false;
+      const pending = fixture.run("pwsh", call).then((result) => { finished = true; return result; });
+      const request = await shown;
+      const [question] = request.questions;
+      assert.equal(request.agent.session.id, fixture.root);
+      assert.equal(question.intent, undefined, "show a survey, not another approval card");
+      assert.match(question.question, /审批/);
+      assert.equal(queue.list(fixture.root).length, 1);
+      assert.equal(finished, false);
+      assert.equal(fixture.sideEffects, 0);
+      assert.equal(notices.length, 0);
+      respond({ answers: [{ id: question.id, selected: [selected] }] });
+      const { decision } = await pending;
+      assert.equal(decision.kind, "deny");
+      assert.equal(fixture.sideEffects, 0);
+      if (selected === PANEL_ACKNOWLEDGE) {
+        assert.equal(queue.list(fixture.root).length, 1, "survey response is not a panel approval");
+        assert.equal(decision.info.reason, "plugin-consent-required");
+        assert.match(notices[0].content[0].text, /survey alone did not authorize it/);
+        assert.equal(diagnostics[0].event, "notice-queued");
+      } else {
+        assert.equal(queue.list(fixture.root).length, 0);
+        assert.equal(decision.info.reason, "plugin-survey-rejected");
+        assert.equal(notices.length, 0);
+      }
+    } finally { await fixture.cleanup(); }
+  });
+}
+
+test("rejected inbox injection is diagnosed without writing a session event", () => {
+  const diagnostics = [];
+  const { notifyConsent, notifyConfirmRequired } = createGuardNoticeDelivery({ diagnostics: (row) => diagnostics.push(row) });
+  const agent = { inject() { throw new Error("private message content"); }, session: { id: "fixture", append() { assert.fail("must not write the session log directly"); } } };
+  assert.equal(notifyConsent(agent, { id: "q" }), false);
+  assert.equal(notifyConfirmRequired(agent, { tool: "fixture" }), false);
+  assert.deepEqual(diagnostics.map(({ event, reason }) => [event, reason]), [["notice-inject-failed", "inject-rejected"], ["confirm-notice-inject-failed", "inject-rejected"]]);
+  assert.doesNotMatch(JSON.stringify(diagnostics), /private message content/);
 });
