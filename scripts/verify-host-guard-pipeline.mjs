@@ -225,44 +225,68 @@ try {
 }
 
 // Real host pipeline and questions service. Only the browser answerer is stubbed.
+// Two outcomes of the same blocked call: an acknowledgement without a panel
+// decision stays pending (an error result is unavoidable there), while a panel
+// approval must settle the *same* call successfully — no error card at all.
 const { UserQuestionService } = await hostModule("@deepseek-ai/dsh-user-questions");
-const queue = createConsentQueue();
-const opened = Promise.withResolvers();
-const reply = Promise.withResolvers();
-let answererScope;
-const baseQuestions = new Context();
-const questionFiber = baseQuestions.plugin(UserQuestionService);
-try {
-  await setImmediate();
-  const waitEnv = fixture({ mode: "workspace-write", approval: "never", receipt: true, survey: {
-    queue,
-    serviceFor(agent) {
-      baseQuestions.provide("agents", { get: (id) => id === agent.id ? agent : undefined });
-      answererScope = createScope(baseQuestions, agent);
-      answererScope.ctx.on("user-questions/request", (request) => { opened.resolve(request); return reply.promise; });
-      return baseQuestions.userQuestions;
-    },
-  } });
-  let completed = false;
-  const blocked = waitEnv.batch("write", { ...write, sandbox_permissions: "danger-full-access" }).then((result) => { completed = true; return result; });
-  const questionRequest = await Promise.race([opened.promise, blocked.then(() => assert.fail("returned without opening the survey"))]);
-  assert.equal(questionRequest.agent.session.id, "fixture-session");
-  const [question] = questionRequest.questions;
-  assert.equal(question.intent, undefined);
-  assert.equal(queue.list("fixture-session").length, 1);
-  await setImmediate();
-  assert.equal(completed, false, "tool batch advanced before the user answered");
-  assert.deepEqual(waitEnv.requests, [], "native approval must not be called in never mode");
-  assert.deepEqual(waitEnv.dispatched, []);
-  reply.resolve({ answers: [{ id: question.id, selected: [PANEL_ACKNOWLEDGE] }] });
-  const result = await blocked;
+
+async function blockedCareCase(decide) {
+  const queue = createConsentQueue();
+  const opened = Promise.withResolvers();
+  const reply = Promise.withResolvers();
+  let answererScope;
+  const baseQuestions = new Context();
+  const questionFiber = baseQuestions.plugin(UserQuestionService);
+  try {
+    await setImmediate();
+    const waitEnv = fixture({ mode: "workspace-write", approval: "never", receipt: true, survey: {
+      queue,
+      serviceFor(agent) {
+        baseQuestions.provide("agents", { get: (id) => id === agent.id ? agent : undefined });
+        answererScope = createScope(baseQuestions, agent);
+        answererScope.ctx.on("user-questions/request", (request) => { opened.resolve(request); return reply.promise; });
+        return baseQuestions.userQuestions;
+      },
+    } });
+    let completed = false;
+    const blocked = waitEnv.batch("write", { ...write, sandbox_permissions: "danger-full-access" }).then((result) => { completed = true; return result; });
+    const questionRequest = await Promise.race([opened.promise, blocked.then(() => assert.fail("returned without opening the survey"))]);
+    assert.equal(questionRequest.agent.session.id, "fixture-session");
+    const [question] = questionRequest.questions;
+    assert.equal(question.intent, undefined);
+    assert.equal(queue.list("fixture-session").length, 1);
+    await setImmediate();
+    assert.equal(completed, false, "tool batch advanced before the user answered");
+    assert.deepEqual(waitEnv.requests, [], "native approval must not be called in never mode");
+    assert.deepEqual(waitEnv.dispatched, []);
+    decide?.(queue);
+    reply.resolve({ answers: [{ id: question.id, selected: [PANEL_ACKNOWLEDGE] }] });
+    const result = await blocked;
+    return { waitEnv, result, queue };
+  } finally {
+    await answererScope?.dispose();
+    await questionFiber.dispose();
+  }
+}
+
+{
+  const { waitEnv, result, queue } = await blockedCareCase();
   assert.equal(result.message.isError, true);
   assert.match(result.message.content[0].text, /await_plugin_consent/);
   assert.equal(queue.list("fixture-session").length, 1, "survey acknowledgement is not an approval");
   assert.deepEqual(waitEnv.dispatched, []);
-} finally {
-  await answererScope?.dispose();
-  await questionFiber.dispose();
+  assert.equal(waitEnv.audits[0].reasonCode, "plugin-consent-required");
+}
+{
+  const { waitEnv, result, queue } = await blockedCareCase((pending) => {
+    const [ticket] = pending.list("fixture-session");
+    assert.equal(pending.take(ticket.id, "approve")?.action, "approve", "the panel POST is the grant");
+  });
+  assert.equal(result.message.isError, false, "an approved pending call must not surface as a tool error");
+  assert.deepEqual(waitEnv.dispatched, ["write"], "the approved call runs in place");
+  assert.equal(waitEnv.audits[0].reasonCode, "plugin-survey-approved");
+  assert.equal(waitEnv.audits[0].consent, "approved");
+  assert.equal(queue.list("fixture-session").length, 0);
 }
 
-console.log("Host pipeline: installed runtime, registry and blocking never-mode survey passed (in-memory answerer; no body dispatch)");
+console.log("Host pipeline: installed runtime, registry and blocking never-mode survey passed (in-memory answerer; only the panel-approved call was dispatched, in memory)");

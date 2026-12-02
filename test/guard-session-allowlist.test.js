@@ -38,6 +38,23 @@ test("store persists, expires and scopes entries to a session", async () => {
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
 
+test("a panel grant can be written from its signature for non-shell tools, and a one-shot is consumed once", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "de-allowlist-panel-"));
+  try {
+    const store = createAllowlistStore({ dir });
+    const writeExec = { name: "write", arguments: { file_path: "/w/a.txt", content: "x" } };
+    const signature = allowlistSignature(writeExec);
+    const entry = await store.add({ sessionId: "s1", signature, tool: "write", label: "write: /w/a.txt", oneShot: true });
+    assert.ok(entry.id);
+    assert.equal((await store.match("s1", writeExec))?.id, entry.id, "the signature written from the panel must match the real call");
+    assert.equal(await store.match("s1", writeExec), undefined, "a one-shot grant is consumed by the first match");
+    const kept = await store.add({ sessionId: "s1", signature, tool: "write", label: "write: /w/a.txt", oneShot: false });
+    assert.equal((await store.match("s1", writeExec))?.id, kept.id);
+    assert.equal((await store.match("s1", writeExec))?.id, kept.id, "a session grant stays");
+    await store.flush();
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
 test("an allowlisted call is delegated without any model request", async () => {
   const calls = [];
   const allowlist = {
