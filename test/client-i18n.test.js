@@ -113,8 +113,7 @@ async function renderLang(options = {}) {
   await import(dataUrl);
   assert.ok(typeof component === "function", "客户端 bundle 未注册组件");
 
-  const entry = component({ view: "page" });
-  const tree = entry.type(entry.props);
+  const tree = component({ close() {} });
   return { tree, text: collectText(tree).join("\n"), controls: collectControls(tree), i18n, tail: tailComponent };
 }
 

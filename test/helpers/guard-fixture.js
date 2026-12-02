@@ -24,11 +24,14 @@ export async function createGuardFixture(options = {}) {
   const notifyConsent = options.notifyConsent;
   const notifyConfirmRequired = options.notifyConfirmRequired;
   const session = { id: root, header: { cwd: root }, requestHeader: () => ({ config: { provider: "fixture", model: "review", reasoningEffort: "medium" } }), snapshotEvents: () => [{ type: "user/message", seq: 1, data: { source: { kind: "user" }, content: [{ type: "text", text: "Only edit fixture files and review the task." }] } }, ...approvalEvents] };
-  const agent = { id: session.id, session };
+  const agent = { id: session.id, session, ...(options.injectNotice ? { inject: options.injectNotice } : {}) };
   const services = {
     tools: {
       guard(callback) { monotonicGuard = callback; return () => {}; },
-      ...(options.askUserTool === true ? { get: (name) => (name === "ask_user_question" ? { name } : undefined) } : {}),
+      ...(options.askUserTool === undefined ? {} : {
+        get: (name) => (name === "ask_user_question" ? { name } : undefined),
+        executable: (name) => (name !== "ask_user_question" || options.askUserTool ? { name } : undefined),
+      }),
     },
     permissionPresets: { current: () => options.preset ?? "auto", resolve: () => ({ sandbox: options.sandbox ?? "workspace-write", approval: options.approval ?? "ask" }) },
     approval: { overrideOf: () => options.approval ?? "ask", request: async () => "unavailable" },

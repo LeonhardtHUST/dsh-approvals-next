@@ -28,7 +28,7 @@ let loadSeq = 0;
  * @param status - `/status` 的响应（决定各开关的挂载行为）。
  * @returns `{ slots, priorities }`：注册到的 slot 名列表，以及每个 slot 的 priority。
  */
-async function loadWith(status, { failOnFocus = false } = {}) {
+async function loadWith(status, { failOnFocus = false, locale = { active: "zh" } } = {}) {
   const source = readFileSync(new URL("../lib/client.js", import.meta.url), "utf8");
   loadSeq += 1;
   const dataUrl = `data:text/javascript;base64,${Buffer.from(
@@ -72,7 +72,7 @@ async function loadWith(status, { failOnFocus = false } = {}) {
           logger: { info() {}, warn() {} },
           locale: {
             register: () => () => {},
-            getSnapshot: () => ({ active: "zh", locales: [], revision: 1 }),
+            getSnapshot: () => ({ active: locale.active, locales: [], revision: 1 }),
             subscribe: () => () => {},
           },
           slots: {
@@ -81,7 +81,7 @@ async function loadWith(status, { failOnFocus = false } = {}) {
               return () => { dispose?.(); removed.push(slot); };
             },
             register(meta, comp) {
-              registered.push({ name: meta.name, priority: meta.priority, id: meta.id, comp });
+              registered.push({ ...meta, comp });
               return () => {};
             },
           },
@@ -179,4 +179,21 @@ test("status 读不到时保持现状（也不要因为一次请求失败就改�
   const slots = await loadWith({}, { failOnFocus: true });
   assert.equal(slots.filter((entry) => entry.name === DETAIL).length, 1);
   assert.equal(slots.filter((entry) => entry.name === "conversation.view").length, 1);
+});
+
+
+test("审批策略在宿主设置中承载配置和统计，不再注册到插件详情", async () => {
+  const locale = { active: "zh" };
+  const slots = await loadWith({}, { locale });
+  const sections = slots.filter((entry) => entry.name === "settings.section");
+  assert.equal(sections.length, 1);
+  const [section] = sections;
+  assert.equal(section.id, "decision-engine-approval-policy");
+  assert.equal(section.label(), "审批策略");
+  assert.ok(!slots.some((entry) => entry.name === "plugins.bundle.config"));
+  const view = section.comp({ close() {} });
+  const tabs = view.children.find((child) => child?.props?.className === "de-settings__tabs");
+  assert.deepEqual(tabs.children.map((child) => child.children.join("")), ["配置", "统计与对比"]);
+  locale.active = "en";
+  assert.equal(section.label(), "Approval Policy");
 });
