@@ -122,3 +122,29 @@ test("the injected notice only promises a questionnaire when the tool exists", a
   }
   assert.deepEqual(notices.map((n) => n.hasAskUserTool), [true, false]);
 });
+
+test("notice messages satisfy the host's user/message validation", async () => {
+  const { buildConsentNotice, buildConfirmNotice } = await import("../lib/guard/notices.js");
+  const assertValid = (message) => {
+    if (typeof message?.id !== "string" || message.id === "") throw new Error("lacks an identified message");
+    if (message.role !== "user") throw new Error("wrong role");
+    if (typeof message.source?.kind !== "string" || message.source.kind === "") throw new Error("invalid source");
+    if (!Array.isArray(message.content)) throw new Error("invalid content");
+  };
+  for (const message of [
+    buildConsentNotice({ id: "q1", tool: "bash" }, { hasAskUserTool: true }),
+    buildConsentNotice({ id: "q1", tool: "bash" }, { hasAskUserTool: false }),
+    buildConfirmNotice({ tool: "mcp__lceda__bridge_execute" }),
+  ]) {
+    assertValid(message);
+    const text = message.content[0].text;
+    assert.ok(text.startsWith("[decision-engine-consent]"));
+    assert.ok(message.source.summary.length <= 120);
+  }
+  // The two consent variants must differ only in the actionable step.
+  const withTool = buildConsentNotice({ id: "q" }, { hasAskUserTool: true }).content[0].text;
+  const withoutTool = buildConsentNotice({ id: "q" }, { hasAskUserTool: false }).content[0].text;
+  assert.match(withTool, /ask_user_question/);
+  assert.doesNotMatch(withoutTool, /ask_user_question/);
+  assert.match(withoutTool, /Approvals tab/);
+});

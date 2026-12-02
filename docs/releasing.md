@@ -1,6 +1,6 @@
 # npm 发布
 
-发布目标：`@leonhardthust/dsh-decision-engine`，本次发布版本 `1.18.3`，公开包。
+发布目标：`@leonhardthust/dsh-decision-engine`，本次发布版本 `1.18.4`，公开包。
 
 本分支基于 `zuosus/dsh-decision-engine` 的 MIT 代码，保留原作者与许可证；npm scope、源码仓库、bundle 引用和浏览器主模块 / charts chunk 标识已同步为本分支身份。内部 API、样式标识和用户数据目录保留旧名称以兼容已有配置。不要同时启用原包与本 scoped fork，它们提供相同的服务与页面。
 
@@ -9,6 +9,7 @@
 - `.github/workflows/ci.yml`：main push、PR、手动运行或发布工作流复用；Ubuntu 24.04 + Node.js 24 + Vite+ 1.6.0。执行 frozen install、完整测试与接线、隔离情景、实际打包和 tarball 检查。失败不会被忽略。
 - `.github/workflows/publish.yml`：每次 `main` push 自动检测版本。先比较整个 push 的 `before` 与当前 manifest，拒绝错误包名、非法或倒退版本；再只读查询 npmjs。当前版本已上传则跳过；当前版本高于 npmjs latest 且未上传则进入完整验证及发布。多提交 push 比较整个 push 前后，不仅比较 HEAD 的父提交。
 - 后续发版只需修改 `package.json` 版本并提交到 main；无需创建 tag 或手动点运行。发布依赖检测和本次提交的完整 CI 均成功，不跳过测试。稳定版本发布到 `latest`，预发布版本自动进入 `next`。
+- `1.18.4` 修复审批上下文注入从未生效：`session.append("user/message", …)` 要求消息带非空 `id`，此前缺失导致宿主拒收、异常被静默吞掉，于是「去审批面板确认」的提示从未进入会话，智能体只能自行放弃重试。现在消息形状由 `lib/guard/notices.js` 统一构造并加回归（缺 `id` 会被校验拒绝），append 失败改为记 warn 而不是静默。全量 1616 项测试通过。
 - `1.18.3` 修复「已批准仍被拒」：执行期守卫此前只认原生 `allowed-once`，会把插件自己裁定的 `delegate`（会话白名单命中、面板批准）再拒一次；现在裁决为 `delegate` 时不再按「缺审批」处理。另把待确认数量显示在会话「审批」标签名里（有待确认才显示 `审批 (n)`，没有就只显示 `审批`）。全量 1615 项测试通过。
 - `1.18.2` 工具自身要求确认时的引导：当工具结果里出现 `CONFIRM_REQUIRED`（例如 EasyEDA bridge 的写操作契约）时，插件注入一句英文短指令——若该效果正是用户要的，就带 `confirm: true` 重试一次；否则停下询问。插件**不会**替用户确认写操作，同一调用 120 秒内只提示一次。开关 `guardConfirmGuidance` 默认开。全量 1614 项测试通过。
 - `1.18.1` 修正审批引导的可用性判断：注入前先确认宿主是否真的提供 `ask_user_question`，没有就改为「去审批面板确认，然后用完全相同的参数重试」，不再给出无法执行的指令；调用者可见的拒绝原因同步改为中性表述（用户确认后原样重试、不要绕过、不要自行批准）。全量 1612 项测试通过。
