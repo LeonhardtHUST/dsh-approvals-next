@@ -285,6 +285,7 @@ async function renderDecisions({
   props = {},
   reducedMotion = false,
   sessionId = "session-abcdef0123456789",
+  consentFetch = () => consentResponse({ pending: [] }),
   decisions = {
     points: [
       { id: "authorize", label: "工具授权" },
@@ -398,12 +399,16 @@ async function renderDecisions({
   // 这不是测试桩的洁癖：真机上浏览器**确实**会清掉旧定时器，桩不照做就是在
   // 测一条真机不存在的路径。
   const pollers = new Map();
+  const deadlines = new Map();
   let timerSeq = 0;
   // 取数桩单独命名：挂载结束后 `globalThis.fetch` 会被还原（不污染别的文件），
   // 而 `poll()` 要再跑一次 `load()`，那时得把**这一份**桩临时装回去——
   // 用真的 fetch 去打相对地址会直接 reject，轮询落到 catch 分支，动画永远测不出。
-  const fetchStub = async (url) => {
+  const fetchStub = async (url, init) => {
     const text = String(url);
+    if (text.startsWith("/api/decision-engine/consent")) {
+      return consentFetch(new URL(text, "http://fixture.invalid"), init);
+    }
     if (text.includes("/session-decisions")) {
       if (sessionFails) return { ok: false, status: 500, text: async () => JSON.stringify({ error: "后台不可达" }) };
       return { ok: true, status: 200, text: async () => JSON.stringify(pagePayload ?? { entries: [] }) };
@@ -420,14 +425,20 @@ async function renderDecisions({
     // 但回调要留在 `pollers` 里给 `poll()` 用。返回的是一个**数字句柄**而不是
     // 0：句柄得能互相区分，`clearInterval` 才知道该撤掉哪一个（见 `pollers`）。
     // 数字上取属性是 undefined，所以实现里的 `timer?.unref?.()` 是安全的空操作。
-    setInterval: (fn) => {
+    setInterval: (fn, delay) => {
       timerSeq += 1;
-      pollers.set(timerSeq, fn);
+      pollers.set(timerSeq, { fn, delay });
       return timerSeq;
     },
     clearInterval: (handle) => {
       pollers.delete(handle);
     },
+    setTimeout: (fn, delay) => {
+      timerSeq += 1;
+      deadlines.set(timerSeq, { fn, delay });
+      return timerSeq;
+    },
+    clearTimeout: (handle) => deadlines.delete(handle),
     addEventListener: () => {},
     removeEventListener: () => {},
     // 新增行动画要读系统的「减弱动态效果」（DEC-044）。默认给一个「什么都没
@@ -706,7 +717,7 @@ async function renderDecisions({
         // 只能空转宏任务等 `call()` 里那两个 await（fetch、res.text()）落定。
         // 三轮是余量，一轮其实就够；跑全部回调与真机一致（插件自己也挂了一个
         // 60 秒的 /status reconcile，它会安静地重新 mount 一次，不影响本视图）。
-        for (const tick of [...pollers.values()]) await tick();
+        for (const { fn } of [...pollers.values()]) await fn();
         for (let round = 0; round < 3; round += 1) await new Promise((resolve) => setTimeout(resolve, 0));
         await renderAndSettle();
       } finally {
@@ -741,6 +752,33 @@ async function renderDecisions({
       }
       return textOf();
     },
+    startConsentPoll() {
+      const poll = [...pollers.values()].find(({ delay }) => delay === 4000);
+      assert.ok(poll, "应登记当前会话的审批轮询");
+      const previousFetch = globalThis.fetch;
+      globalThis.fetch = fetchStub;
+      try { return poll.fn(); } finally { globalThis.fetch = previousFetch; }
+    },
+    expireConsentDeadline() {
+      const deadline = [...deadlines].find(([, { delay }]) => delay === 10000);
+      assert.ok(deadline, "应登记审批请求时限");
+      deadlines.delete(deadline[0]);
+      deadline[1].fn();
+    },
+    async clickApproval(label) {
+      const button = buttons().find((node) => collectText(node).join("") === label);
+      assert.ok(button && !button.props.disabled, `审批操作应可用：${label}`);
+      const previousFetch = globalThis.fetch;
+      globalThis.fetch = fetchStub;
+      try {
+        await button.props.onClick();
+        await new Promise((resolve) => setImmediate(resolve));
+        await renderAndSettle();
+      } finally {
+        globalThis.fetch = previousFetch;
+      }
+    },
+    renderAndSettle,
     /** 表头文本（按列顺序）。 */
     thTexts() {
       return findNodes(current, "th").map((th) => collectText(th).join(""));
@@ -1233,7 +1271,7 @@ test("顶部那一排「会话 / 总数 / 刷新」整排移除（DEC-036）", a
   // 粗断言用不得——只针对被删的那两句模板。
   const view = await renderDecisions({ page: threeRows() });
   assert.deepEqual(view.buttonTexts(), [], `这页不该剩任何按钮，实际：${view.buttonTexts().join(" / ")}`);
-  assert.equal(/会话/.test(view.text), false, "不该再显示会话名称");
+  assert.doesNotMatch(view.text, /sessio.*3456789/, "不该再显示会话名称或 ID");
   assert.equal(/条决策/.test(view.text), false, "不该再显示决策总数");
   // 但表格本身必须还在——证明是「少一排」，不是整页被删空。
   assert.ok(view.thTexts().length > 0, "表格应正常渲染");
@@ -1495,10 +1533,10 @@ const VERDICT_CASES = [
 
 /** 结果 → 颜色（与 `VERDICT_OUTCOME_COLORS` 同源）。 */
 const OUTCOME_COLORS = {
-  allow: "#22c55e",
-  ask: "#f59e0b",
-  reject: "#ef4444",
-  none: "var(--dsw-alias-label-primary, #111111)",
+  allow: "var(--dsw-alias-state-success-primary, CanvasText)",
+  ask: "var(--dsw-alias-state-warn-primary, CanvasText)",
+  reject: "var(--dsw-alias-state-error-primary, CanvasText)",
+  none: "var(--dsw-alias-label-primary, CanvasText)",
 };
 
 /** 英文词表（与 `VERDICT_TEXT_EN` 同源）。 */
@@ -2363,8 +2401,158 @@ test("V1 result uses the current language and distinguishes candidate from actua
   }
 });
 
-test("审批标签在有待确认调用时带上数量", async () => {
-  const { meta } = await loadClient({ status: { decisionsTabEnabled: true }, lang: "zh" });
-  // 没有待确认时只显示名字
+function consentResponse(body, status = 200) {
+  return { ok: status === 200, status, text: async () => JSON.stringify(body) };
+}
+
+const approvalB = { id: "fixture-b1", sessionId: "session-B", tool: "fixture", summary: "B-only fixture", code: '"fixture"' };
+
+test("审批标签没有跨会话角标，页内明确显示当前会话的空态或数量", async () => {
+  const { meta } = await loadClient({ status: { decisionsTabEnabled: true } });
+  const requests = [];
+  const pending = [approvalB, { ...approvalB, id: "fixture-b2" }];
+  const view = await renderDecisions({ sessionId: "session-A", consentFetch: (url) => {
+    requests.push(url.searchParams.get("sessionId"));
+    return consentResponse({ pending }); // 即使服务端夹具返回混合队列，也不泄漏到 A。
+  } });
+  assert.match(view.text, /本会话没有待审批项/);
+  assert.doesNotMatch(view.text, /B-only fixture/);
+  await view.switchSession("session-B", { entries: [entry()] });
+  assert.match(view.text, /待确认的调用（2）/);
+  assert.match(view.text, /B-only fixture/);
   assert.equal(meta.label(), "审批");
+  assert.deepEqual(requests, ["session-A", "session-B"]);
+  const panel = findNodes(view.tree, "section")[0];
+  assert.match(inlineStyle(panel).border, /--dsw-alias-state-warn-secondary/);
+  assert.match(inlineStyle(findNodes(panel, "h2")[0]).background, /--dsw-alias-state-warn-tertiary/);
+  const actions = ["拒绝本次调用", "本会话总是允许", "批准本次调用"];
+  assert.deepEqual(view.buttonTexts(), [...actions, ...actions]);
+  for (const key of ["width", "maxWidth", "marginInline"]) {
+    assert.equal(inlineStyle(view.tree)[key], { width: "100%", maxWidth: "var(--dsh-chat-content-width, 860px)", marginInline: "auto" }[key]);
+  }
+  await view.switchSession("session-A", { entries: [] });
+  assert.match(view.text, /本会话没有待审批项/);
+  assert.doesNotMatch(view.text, /B-only fixture/);
+});
+
+test("旧会话的迟到审批读取不能覆盖新会话", async () => {
+  let finishOld;
+  const view = await renderDecisions({ sessionId: "session-B", lang: "en", consentFetch: (url) => {
+    if (url.searchParams.get("sessionId") === "session-B") return new Promise((resolve) => { finishOld = resolve; });
+    return consentResponse({ pending: [] });
+  } });
+  assert.match(view.text, /Loading pending approvals/);
+  await view.switchSession("session-A", { entries: [] });
+  assert.match(view.text, /No pending approvals in this session/);
+  finishOld(consentResponse({ pending: [approvalB] }));
+  await new Promise((resolve) => setImmediate(resolve));
+  await view.renderAndSettle();
+  assert.match(view.text, /No pending approvals in this session/);
+  assert.doesNotMatch(view.text, /Loading pending approvals|B-only fixture/);
+});
+
+test("审批读取失败不当作空队列，写入失败不会假装已处理", async () => {
+  let readFails = true;
+  let writeFails = true;
+  let pending = [approvalB];
+  let posts = 0;
+  const view = await renderDecisions({ sessionId: "session-B", consentFetch: (_url, init) => {
+    if (init?.method === "POST") {
+      posts += 1;
+      assert.deepEqual(JSON.parse(init.body), { id: approvalB.id, action: "reject" });
+      if (writeFails) return consentResponse({ error: "fixture failure" }, 503);
+      pending = [];
+      return consentResponse({ ok: true, id: approvalB.id, action: "reject" });
+    }
+    return readFails ? consentResponse({ error: "fixture failure" }, 503) : consentResponse({ pending });
+  } });
+  assert.match(view.text, /暂时无法读取待审批项/);
+  assert.doesNotMatch(view.text, /本会话没有待审批项/);
+  readFails = false;
+  await view.poll({ entries: [] });
+  assert.match(view.text, /待确认的调用（1）/);
+  await view.clickApproval("拒绝本次调用");
+  assert.match(view.text, /未能确认操作结果/);
+  assert.match(view.text, /待确认的调用（1）/);
+  writeFails = false;
+  await view.clickApproval("拒绝本次调用");
+  assert.equal(posts, 2);
+  assert.match(view.text, /本会话没有待审批项/);
+  assert.doesNotMatch(view.text, /未能确认操作结果|B-only fixture/);
+});
+
+
+test("同会话的旧读取不会挡住操作后回读或恢复已处理卡片", async () => {
+  let reads = 0;
+  let staleSignal;
+  let finishStale;
+  const view = await renderDecisions({ sessionId: "session-B", consentFetch: (_url, init) => {
+    if (init?.method === "POST") {
+      assert.deepEqual(JSON.parse(init.body), { id: approvalB.id, action: "approve" });
+      return consentResponse({ ok: true, id: approvalB.id, action: "approve" });
+    }
+    reads += 1;
+    if (reads === 2) {
+      staleSignal = init.signal;
+      return new Promise((resolve) => { finishStale = resolve; });
+    }
+    return consentResponse({ pending: reads === 1 ? [approvalB] : [] });
+  } });
+  const stale = view.startConsentPoll();
+  await view.clickApproval("批准本次调用");
+  assert.equal(staleSignal.aborted, true);
+  assert.equal(reads, 3, "操作后立即独立回读，而不是等下一轮轮询");
+  finishStale(consentResponse({ pending: [approvalB] }));
+  await stale;
+  await view.renderAndSettle();
+  assert.match(view.text, /本会话没有待审批项/);
+  assert.doesNotMatch(view.text, /B-only fixture/);
+});
+
+test("审批读取超时后恢复轮询", async () => {
+  let reads = 0;
+  const view = await renderDecisions({ sessionId: "session-B", consentFetch: (_url, init) => {
+    if (++reads === 1) return new Promise((_resolve, reject) => {
+      init.signal.addEventListener("abort", () => reject(init.signal.reason), { once: true });
+    });
+    return consentResponse({ pending: [approvalB] });
+  } });
+  assert.match(view.text, /正在读取本会话的待审批项/);
+  view.expireConsentDeadline();
+  await new Promise((resolve) => setImmediate(resolve));
+  await view.renderAndSettle();
+  assert.match(view.text, /暂时无法读取待审批项/);
+  await view.startConsentPoll();
+  await view.renderAndSettle();
+  assert.match(view.text, /待确认的调用（1）/);
+});
+
+
+test("审批提交超时不重放，回读前不允许再次操作", async () => {
+  let reads = 0;
+  let posts = 0;
+  let finishReadback;
+  const view = await renderDecisions({ sessionId: "session-B", consentFetch: (_url, init) => {
+    if (init?.method === "POST") {
+      posts += 1;
+      assert.deepEqual(JSON.parse(init.body), { id: approvalB.id, action: "always" });
+      return new Promise((_resolve, reject) => {
+        init.signal.addEventListener("abort", () => reject(init.signal.reason), { once: true });
+      });
+    }
+    if (++reads === 1) return consentResponse({ pending: [approvalB] });
+    return new Promise((resolve) => { finishReadback = resolve; });
+  } });
+  const submission = view.clickApproval("本会话总是允许");
+  view.expireConsentDeadline();
+  await submission;
+  assert.equal(posts, 1);
+  assert.equal(reads, 2);
+  assert.match(view.text, /未能确认操作结果/);
+  assert.ok(findNodes(view.tree, "button").every((button) => button.props.disabled));
+  finishReadback(consentResponse({ pending: [approvalB] }));
+  await new Promise((resolve) => setImmediate(resolve));
+  await view.renderAndSettle();
+  assert.ok(findNodes(view.tree, "button").every((button) => !button.props.disabled));
+  assert.equal(posts, 1);
 });
