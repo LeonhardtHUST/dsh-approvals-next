@@ -1,6 +1,6 @@
 {
   "name": "@leonhardthust/dsh-decision-engine",
-  "version": "1.18.2",
+  "version": "1.18.3",
   "description": "dsh-decision-engine: a decision layer for DeepSeek Harness — before the main model acts, a small decision model answers structured questions, so calls can be allowed, escalated, rerouted to a cheaper model, or skipped. All nine decision points (tool authorization, model routing, delegation, subagent model selection, compaction, turn continuation, retrieval, skill pick, COT translation) are implemented and individually switchable. A free decision model is built in and on by default for fresh installs; any other service exposing a decision endpoint can be plugged in (built-in presets or a custom base URL).",
   "icon": "./icon.svg",
   "type": "module",

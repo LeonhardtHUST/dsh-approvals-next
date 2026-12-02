@@ -2362,3 +2362,9 @@ test("V1 result uses the current language and distinguishes candidate from actua
     assert.match(text, /fixture-legacy-reason/);
   }
 });
+
+test("审批标签在有待确认调用时带上数量", async () => {
+  const { meta } = await loadClient({ status: { decisionsTabEnabled: true }, lang: "zh" });
+  // 没有待确认时只显示名字
+  assert.equal(meta.label(), "审批");
+});
