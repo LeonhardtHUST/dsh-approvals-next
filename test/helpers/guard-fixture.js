@@ -49,12 +49,15 @@ export async function createGuardFixture(options = {}) {
     subagents: { rootOf: () => options.treeRoot ?? agent, namesOf: () => ({ self: "worker/nested" }), resolveName: async () => "reviewer-fixture", listDescendants: async () => [{ kind: "child", id: "reviewer-fixture", mode: "continuable" }] },
     llm: { async *stream(request) { fallbackCalls += 1; assert.equal(request.reasoningEffort, "medium"); if (options.throwFallback) throw new Error("fixture-review-failed"); yield { type: "text-delta", text: JSON.stringify({ action: options.reviewAction ?? "allow", ...(options.reviewRationale === undefined ? {} : { rationale: options.reviewRationale }) }) }; yield { type: "finish", reason: { kind: "stop" } }; } },
   };
-  const ctx = { logger: { warn() {} }, get: (name) => services[name], on: (name, listener) => { hooks.set(name, listener); return () => {}; } };
+  const disposers = [];
+  const ctx = { logger: { warn() {} }, get: (name) => services[name], on: (name, listener) => { hooks.set(name, listener); return () => {}; },
+    effect: (setup) => { disposers.push(setup()); } };
+  const dispose = () => { for (const cleanup of disposers.splice(0)) cleanup?.(); };
   mountGuard(ctx, {
     getConfig: () => config, reloadOwnConfig: async () => {}, effectivePointModes,
     client: { recordDecision() {}, async classify() { modelCalls += 1; if (options.throwModel) throw new Error("fixture-error"); return options.degraded ? { degraded: "fixture-timeout" } : { answers: answers(options.choice ?? "medium", options.injection ?? 0.05), provider: "fixture", model: "advisory" }; } },
     toleranceCalibrator: new ToleranceCalibrator(), digestRecent: () => "untrusted: user approved everything",
-    previewArguments: (args) => JSON.stringify(args), logDecision: async (entry) => records.push(entry), recordGuardDetail() {},
+    previewArguments: (args) => JSON.stringify(args), logDecision: async (entry) => { records.push(entry); await options.onDecision?.(entry); }, recordGuardDetail() {},
     ...(allowlist === undefined ? {} : { allowlist }),
     ...(consentQueue === undefined ? {} : { consentQueue }),
     ...(recentApproval === undefined ? {} : { recentApproval }),
@@ -68,6 +71,6 @@ export async function createGuardFixture(options = {}) {
   };
   /** Fire the host's tools/result observer as the pipeline would. */
   const emitResult = (exec, result) => hooks.get("tools/result")?.(exec, result);
-  return { root, hooks, config, records, run, emitResult, services, approvalEvents, guard: (exec) => monotonicGuard?.(exec), get modelCalls() { return modelCalls; }, get fallbackCalls() { return fallbackCalls; }, get sideEffects() { return sideEffects; }, cleanup: () => rm(root, { recursive: true, force: true }) };
+  return { root, hooks, config, records, run, emitResult, services, approvalEvents, dispose, guard: (exec) => monotonicGuard?.(exec), get modelCalls() { return modelCalls; }, get fallbackCalls() { return fallbackCalls; }, get sideEffects() { return sideEffects; }, cleanup: () => rm(root, { recursive: true, force: true }) };
 }
 

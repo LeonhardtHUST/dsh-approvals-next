@@ -2436,7 +2436,7 @@ test("审批标签没有跨会话角标，页内明确显示当前会话的空�
 });
 
 test("主会话显示已核验子智能体请求，并用主会话视图提交该票据", async () => {
-  const child = { ...approvalB, rootSessionId: "session-A", requesterName: "worker/nested" };
+  const child = { ...approvalB, rootSessionId: "session-A", requesterName: "worker/nested", codeTruncated: true, expiresAt: 2000000000000 };
   const unnamed = { ...child, id: "fixture-unnamed", sessionId: "session-C", requesterName: undefined };
   const foreign = { ...child, id: "fixture-foreign", sessionId: "session-D", rootSessionId: "other-root", summary: "foreign fixture" };
   const posts = [];
@@ -2455,7 +2455,9 @@ test("主会话显示已核验子智能体请求，并用主会话视图提交�
   assert.match(view.text, /Subagent: worker\/nested/);
   assert.match(view.text, /Subagent: session-C/);
   assert.doesNotMatch(view.text, /foreign fixture/);
-  assert.ok(view.buttonTexts().includes("Always allow in this subagent session only"));
+  assert.match(view.text, /Decision due by/);
+  assert.match(view.text, /The call preview is truncated/);
+  assert.ok(!view.buttonTexts().some((label) => label.includes("Always allow")));
   await view.clickApproval("Approve this call");
   assert.deepEqual(posts, [{ id: child.id, action: "approve" }]);
   assert.match(view.text, /Calls awaiting your decision \(1\)/);

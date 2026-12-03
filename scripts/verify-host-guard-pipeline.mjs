@@ -316,9 +316,34 @@ async function blockedCareCase(decide) {
   assert.equal(queue.list("fixture-session").length, 0);
 }
 
-// Exercise a waiting child through the installed native pipeline and plugin HTTP
-// handler. Only the host tree identity and shell effect are in-memory fixtures.
-for (const action of ["approve", "reject"]) {
+// Use installed Connection's real admission and dispatcher with an ephemeral
+// credential provider; it must admit a browser but not let API peers use the panel.
+const connectionCtx = new Context();
+let fixtureCredential;
+connectionCtx.provide("credentials", { async modifyRecord(_key, update) {
+  fixtureCredential = (await update(fixtureCredential)) ?? fixtureCredential;
+  return fixtureCredential;
+} });
+const connectionFiber = connectionCtx.plugin(await hostModule("@deepseek-ai/dsh-client-connection"), {});
+await connectionFiber;
+const connection = connectionCtx.connection;
+const authority = "localhost:3080";
+const issueFixtureCookie = (endpoint, method, expectedStatus) => {
+  let status, cookie;
+  const response = { writeHead(code, headers) { status = code; cookie = headers?.["set-cookie"]?.split(";", 1)[0]; }, end() {} };
+  connection[method]({ method: "GET", url: connection.authenticatedUrl(`http://${authority}${endpoint}`), headers: { host: authority } }, response);
+  assert.equal(status, expectedStatus);
+  assert.ok(cookie, "expected a fresh synthetic authentication cookie");
+  return cookie;
+};
+const browserCookie = issueFixtureCookie("/", "authorizeIndex", 303);
+const apiNone = issueFixtureCookie("/connect", "authorizeConnect", 302);
+const apiAnswer = issueFixtureCookie("/connect?interactions=answer", "authorizeConnect", 302);
+const dispatcher = connection.createSharedFetchHandler("/api");
+
+// The tool body and host tree identity are fixtures, but the pipeline and HTTP
+// admission/dispatcher are the installed Host's implementation.
+try { for (const action of ["approve", "reject"]) {
   const queue = createConsentQueue();
   const allowlist = createAllowlistStore();
   const enrolled = Promise.withResolvers();
@@ -329,10 +354,16 @@ for (const action of ["approve", "reject"]) {
     allowlist,
     serviceFor() {},
   } });
-  const route = createConsentPanelRoute({ queue, allowlist, reloadConfig: async () => {}, enabled: () => true });
-  const fetchPanel = (viewer, body) => route.fetch(new Request(`http://fixture.invalid${route.path}?sessionId=${viewer}`, body === undefined ? {} : {
-    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
-  }));
+  const route = createConsentPanelRoute({ connection, queue, allowlist, reloadConfig: async () => {}, enabled: () => true });
+  const disposeRoute = connection.fetch.register(route);
+  const fetchPanel = (viewer, body, cookie = browserCookie) => {
+    const request = new Request(`http://dsh.internal${route.path}?sessionId=${viewer}`, {
+      headers: { host: authority, cookie, "content-type": "application/json" },
+      ...(body === undefined ? {} : { method: "POST", body: JSON.stringify(body) }),
+    });
+    const admission = connection.admit(request);
+    return admission.peer ? dispatcher.fetch(request, admission.peer) : new Response(null, { status: admission.rejection });
+  };
   const run = env.batch("pwsh", { command: "Remove-Item -Recurse fixture-only.txt" }, signal);
   const ticket = await Promise.race([enrolled.promise, run.then(() => assert.fail("host result arrived without a pending child ticket")),
     delay(3000, undefined, { ref: false }).then(() => assert.fail("the host did not enqueue a child ticket"))]);
@@ -341,6 +372,11 @@ for (const action of ["approve", "reject"]) {
   assert.equal(card.id, ticket.id);
   assert.equal(card.sessionId, "fixture-child");
   assert.equal(card.requesterName, "worker/nested");
+  for (const apiCookie of [apiNone, apiAnswer]) {
+    assert.equal((await fetchPanel(treeRoot.id, undefined, apiCookie)).status, 403);
+    assert.equal((await fetchPanel(treeRoot.id, { id: card.id, action }, apiCookie)).status, 403);
+  }
+  assert.equal((await fetchPanel(treeRoot.id, undefined, "")).status, 401);
   assert.equal((await fetchPanel("foreign-root", { id: card.id, action })).status, 404);
   assert.equal((await fetchPanel(treeRoot.id, { id: card.id, action })).status, 200);
   assert.equal((await fetchPanel(treeRoot.id, { id: card.id, action })).status, 404);
@@ -350,7 +386,8 @@ for (const action of ["approve", "reject"]) {
   assert.deepEqual(env.requests, [], "the plugin channel must not request native approval under never");
   assert.deepEqual(await allowlist.list(), [], "no standing or spare one-shot grant survives");
   assert.equal(queue.list(treeRoot.id).length, 0);
-}
+  await disposeRoute();
+} } finally { await connectionFiber.dispose(); }
 
 {
   const shellProbe = { cwd: resolve("fixture-a") };
