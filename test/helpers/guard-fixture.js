@@ -25,6 +25,10 @@ export async function createGuardFixture(options = {}) {
   const notifyConfirmRequired = options.notifyConfirmRequired;
   const session = { id: root, header: { cwd: root }, requestHeader: () => ({ config: { provider: "fixture", model: "review", reasoningEffort: "medium" } }), snapshotEvents: () => [{ type: "user/message", seq: 1, data: { source: { kind: "user" }, content: [{ type: "text", text: "Only edit fixture files and review the task." }] } }, ...approvalEvents] };
   const agent = { id: session.id, session, ...(options.injectNotice ? { inject: options.injectNotice } : {}) };
+  if (options.treeRoot) {
+    session.header.origin = "subagent";
+    agent.ctx = { get: (name) => services[name] };
+  }
   const services = {
     workingDirectory: { get: () => root, ensure: async (agent, signal) => hooks.get("working-directory/access")(
       { agent, path: null, signal }, async () => services.workingDirectory.get(agent.session),
@@ -42,7 +46,7 @@ export async function createGuardFixture(options = {}) {
     sandboxPolicy: { resolve: () => ({ mode: options.sandbox ?? "workspace-write", workspaceRoot: root, additionalWritableRoots: [] }) },
     fs: { resolve: async (path, opts) => ({ path: resolve(opts?.cwd ?? root, path) }), contains: (base, target) => { const child = relative(base.path, target.path); return child === "" || (!child.startsWith("..") && !isAbsolute(child)); } },
     agents: { get: (id) => id === "reviewer-fixture" ? { id, session: { id } } : undefined },
-    subagents: { rootOf: () => agent, resolveName: async () => "reviewer-fixture", listDescendants: async () => [{ kind: "child", id: "reviewer-fixture", mode: "continuable" }] },
+    subagents: { rootOf: () => options.treeRoot ?? agent, namesOf: () => ({ self: "worker/nested" }), resolveName: async () => "reviewer-fixture", listDescendants: async () => [{ kind: "child", id: "reviewer-fixture", mode: "continuable" }] },
     llm: { async *stream(request) { fallbackCalls += 1; assert.equal(request.reasoningEffort, "medium"); if (options.throwFallback) throw new Error("fixture-review-failed"); yield { type: "text-delta", text: JSON.stringify({ action: options.reviewAction ?? "allow", ...(options.reviewRationale === undefined ? {} : { rationale: options.reviewRationale }) }) }; yield { type: "finish", reason: { kind: "stop" } }; } },
   };
   const ctx = { logger: { warn() {} }, get: (name) => services[name], on: (name, listener) => { hooks.set(name, listener); return () => {}; } };

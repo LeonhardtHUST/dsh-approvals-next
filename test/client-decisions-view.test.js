@@ -2435,6 +2435,33 @@ test("审批标签没有跨会话角标，页内明确显示当前会话的空�
   assert.doesNotMatch(view.text, /B-only fixture/);
 });
 
+test("主会话显示已核验子智能体请求，并用主会话视图提交该票据", async () => {
+  const child = { ...approvalB, rootSessionId: "session-A", requesterName: "worker/nested" };
+  const unnamed = { ...child, id: "fixture-unnamed", sessionId: "session-C", requesterName: undefined };
+  const foreign = { ...child, id: "fixture-foreign", sessionId: "session-D", rootSessionId: "other-root", summary: "foreign fixture" };
+  const posts = [];
+  let pending = [child, unnamed, foreign];
+  const view = await renderDecisions({ sessionId: "session-A", lang: "en", consentFetch: (url, init) => {
+    assert.equal(url.searchParams.get("sessionId"), "session-A");
+    if (init?.method === "POST") {
+      const body = JSON.parse(init.body);
+      posts.push(body);
+      pending = pending.filter((item) => item.id !== body.id);
+      return consentResponse({ ok: true, ...body });
+    }
+    return consentResponse({ pending });
+  } });
+  assert.match(view.text, /Calls awaiting your decision \(2\)/);
+  assert.match(view.text, /Subagent: worker\/nested/);
+  assert.match(view.text, /Subagent: session-C/);
+  assert.doesNotMatch(view.text, /foreign fixture/);
+  assert.ok(view.buttonTexts().includes("Always allow in this subagent session only"));
+  await view.clickApproval("Approve this call");
+  assert.deepEqual(posts, [{ id: child.id, action: "approve" }]);
+  assert.match(view.text, /Calls awaiting your decision \(1\)/);
+  assert.doesNotMatch(view.text, /worker\/nested|foreign fixture/);
+});
+
 test("旧会话的迟到审批读取不能覆盖新会话", async () => {
   let finishOld;
   const view = await renderDecisions({ sessionId: "session-B", lang: "en", consentFetch: (url) => {

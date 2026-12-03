@@ -1,0 +1,161 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
+import { consentTreeOrigin, createConsentPanelRoute, waitForChildPanel } from "../lib/guard/consent-panel.js";
+import { createConsentQueue } from "../lib/guard/consent-queue.js";
+import { allowlistSignature, createAllowlistStore } from "../lib/guard/session-allowlist.js";
+import { createGuardFixture } from "./helpers/guard-fixture.js";
+
+const root = { id: "fixture-root", session: { id: "fixture-root" } };
+const other = "fixture-other-root";
+
+function panel(queue, allowlist, enabled = () => true) {
+  const route = createConsentPanelRoute({ queue, allowlist, reloadConfig: async () => {}, enabled });
+  return async (sessionId, body) => route.fetch(new Request(`http://fixture.invalid${route.path}${sessionId === undefined ? "" : `?sessionId=${encodeURIComponent(sessionId)}`}`, body === undefined ? {} : {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
+  }));
+}
+
+const fixtureTool = "fixture_tool";
+const exact = { path: "synthetic.txt" };
+
+test("only actor-scoped host identity can stamp a ticket with its root", () => {
+  const agent = { id: "child", session: { id: "child", header: { parentSession: "unverified" } } };
+  const service = { rootOf(actual) { assert.equal(actual, agent); return root; }, namesOf: () => ({ self: "worker/nested" }) };
+  const host = { get: () => service };
+  assert.deepEqual(consentTreeOrigin(host, agent), {}, "no actor scope: never trust a global fallback or session header");
+  agent.ctx = { get: () => service };
+  assert.deepEqual(consentTreeOrigin({ get() {} }, agent), { rootSessionId: root.id, requesterName: "worker/nested" });
+  service.namesOf = () => { throw new Error("no name"); };
+  assert.deepEqual(consentTreeOrigin({ get() {} }, agent), { rootSessionId: root.id, requesterName: undefined });
+  service.rootOf = () => { throw new Error("not resident"); };
+  assert.deepEqual(consentTreeOrigin({ get() {} }, agent), {});
+  service.rootOf = () => ({ id: root.id, session: { id: other } });
+  assert.deepEqual(consentTreeOrigin({ get() {} }, agent), {});
+});
+
+test("root panel lists only itself and its children; a child or foreign root cannot act on another child", async () => {
+  const queue = createConsentQueue();
+  const allowlist = createAllowlistStore();
+  const fetch = panel(queue, allowlist);
+  const make = (sessionId, rootSessionId) => queue.add({ sessionId, rootSessionId, tool: fixtureTool, signature: allowlistSignature({ name: fixtureTool, arguments: exact }) });
+  const own = make(root.id);
+  const child = make("fixture-child", root.id);
+  const sibling = make("fixture-sibling", root.id);
+  const foreign = make("fixture-foreign-child", other);
+  const unverified = make("fixture-unverified-child");
+  const list = async (viewer) => (await (await fetch(viewer)).json()).pending.map((item) => item.id);
+  assert.deepEqual(await list(root.id), [own.id, child.id, sibling.id]);
+  assert.deepEqual(await list(child.sessionId), [child.id]);
+  assert.deepEqual(await list(other), [foreign.id]);
+  assert.deepEqual(await list(unverified.sessionId), [unverified.id]);
+  assert.equal((await fetch()).status, 400);
+  assert.equal((await fetch(undefined, { id: child.id, action: "approve" })).status, 400);
+  for (const viewer of [other, sibling.sessionId]) {
+    assert.equal((await fetch(viewer, { id: child.id, action: "reject", sessionId: root.id, rootSessionId: root.id })).status, 404);
+  }
+  assert.equal((await fetch(root.id, { id: foreign.id, action: "approve" })).status, 404);
+  assert.equal((await fetch(root.id, { id: child.id, action: "always", sessionId: other })).status, 200);
+  const exec = { name: fixtureTool, arguments: exact };
+  assert.equal((await allowlist.list(child.sessionId)).length, 1);
+  assert.ok(await allowlist.match(child.sessionId, exec));
+  assert.ok(await allowlist.match(child.sessionId, exec), "standing approval stays in the child session");
+  assert.equal(await allowlist.match(root.id, exec), undefined);
+  assert.deepEqual(await allowlist.list(root.id), []);
+  assert.deepEqual(await allowlist.list(other), []);
+  assert.deepEqual(await list(root.id), [own.id, sibling.id]);
+  const disabled = panel(queue, allowlist, () => false);
+  assert.deepEqual(await (await disabled(root.id)).json(), { enabled: false, pending: [] });
+  assert.equal((await disabled(root.id, { id: own.id, action: "approve" })).status, 409);
+});
+
+for (const action of ["approve", "reject", "cancel"]) {
+  test(`live subagent: root-panel ${action} applies only to the original caller and call`, { timeout: 5000 }, async () => {
+    const queue = createConsentQueue();
+    const allowlist = createAllowlistStore();
+    const signal = new AbortController();
+    let onEnqueue;
+    const enqueued = new Promise((resolve) => { onEnqueue = resolve; });
+    let hostQuestions = 0;
+    const fixture = await createGuardFixture({
+      approval: "never", treeRoot: root, runSignal: signal.signal,
+      allowlist, consentQueue: { ...queue, add: (input) => { const ticket = queue.add(input); onEnqueue(ticket); return ticket; } },
+      userQuestions: async () => { hostQuestions++; throw new Error("a child must not use the host questionnaire"); },
+    });
+    const ownedFile = `${fixture.root}/approval-fixture.txt`;
+    const args = { command: `rm -- ${ownedFile}`, description: "Synthetic approval fixture; fake tool dispatcher" };
+    const fetch = panel(queue, allowlist);
+    const pendingCall = fixture.run("bash", args);
+    // If pre-execute returns early, expose that instead of waiting on an absent ticket.
+    try {
+      const ticket = await Promise.race([enqueued, pendingCall.then(() => null)]);
+      assert.ok(ticket, "the guard must enqueue the child call");
+      const response = await (await fetch(root.id)).json();
+      const [card] = response.pending;
+      assert.equal(card.id, ticket.id);
+      assert.equal(card.sessionId, fixture.root);
+      assert.equal(card.requesterName, "worker/nested");
+      assert.equal(fixture.sideEffects, 0, "the child is still blocked before a panel decision");
+      if (action === "cancel") {
+        signal.abort();
+      } else {
+        assert.equal((await fetch(root.id, { id: card.id, action })).status, 200);
+        assert.equal((await fetch(root.id, { id: card.id, action })).status, 404, "a handled ticket is never accepted twice");
+      }
+      const { decision, exec } = await pendingCall;
+      assert.equal(hostQuestions, 0);
+      if (action === "approve") {
+        assert.equal(decision.kind, "allow");
+        assert.equal(fixture.sideEffects, 1);
+        assert.equal(fixture.records.at(-1).audit.consent, "approved");
+        assert.equal(await allowlist.match(fixture.root, exec, fixture.root), undefined, "the original call used up the grant");
+        assert.deepEqual(await allowlist.list(root.id), []);
+      } else {
+        assert.equal(decision.info.reason, action === "reject" ? "plugin-survey-rejected" : "review-cancelled");
+        assert.equal(fixture.sideEffects, 0);
+        assert.deepEqual(await allowlist.list(), []);
+      }
+    } finally {
+      signal.abort();
+      await pendingCall.catch(() => {});
+      await fixture.cleanup();
+    }
+  });
+}
+
+test("a child panel wait distinguishes expiry, wait timeout, and caller cancel", async () => {
+  const queue = createConsentQueue();
+  const ticket = queue.add({ sessionId: "fixture-child", tool: fixtureTool, signature: "synthetic" });
+  assert.equal(await waitForChildPanel({ queue, ticket: { ...ticket, expiresAt: Date.now() - 1 }, timeoutMs: 100 }), "expired");
+  const keepLoopAlive = new AbortController();
+  const keepTimer = delay(500, undefined, { signal: keepLoopAlive.signal }).catch(() => {});
+  try {
+    assert.equal(await waitForChildPanel({ queue, ticket, timeoutMs: 10 }), "timed-out");
+  } finally {
+    keepLoopAlive.abort();
+    await keepTimer;
+  }
+  assert.equal(await waitForChildPanel({ queue, ticket, signal: AbortSignal.abort(), timeoutMs: 100 }), "cancelled");
+  assert.equal(queue.decision(ticket.id), undefined);
+});
+
+test("a child is woken only once its grant exists; concurrent requests cannot settle its ticket", async () => {
+  const queue = createConsentQueue();
+  const ticket = queue.add({ sessionId: "fixture-child", rootSessionId: root.id, tool: fixtureTool, signature: "synthetic" });
+  let finish, grantCount = 0;
+  const allowlist = { add: () => { grantCount++; return new Promise((resolve) => { finish = resolve; }); } };
+  const fetch = panel(queue, allowlist);
+  let settled = false;
+  const waiting = queue.waitForDecision(ticket.id, new AbortController().signal).then((result) => { settled = result; });
+  const approving = fetch(root.id, { id: ticket.id, action: "approve" });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(grantCount, 1);
+  assert.equal((await fetch(ticket.sessionId, { id: ticket.id, action: "reject" })).status, 404);
+  assert.equal(settled, false);
+  assert.equal(queue.decision(ticket.id), undefined);
+  finish({ id: "stored-grant" });
+  assert.equal((await approving).status, 200);
+  await waiting;
+  assert.equal(settled, true);
+  assert.equal(queue.decision(ticket.id), "approve");
+});
