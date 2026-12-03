@@ -84,7 +84,7 @@ for (const action of ["approve", "reject", "cancel"]) {
       userQuestions: async () => { hostQuestions++; throw new Error("a child must not use the host questionnaire"); },
     });
     const ownedFile = `${fixture.root}/approval-fixture.txt`;
-    const args = { command: `rm -- ${ownedFile}`, description: "Synthetic approval fixture; fake tool dispatcher" };
+    const args = { command: `rm -- ${ownedFile}`, description: "Synthetic approval fixture; fake tool dispatcher", workdir: ".", run_in_background: true };
     const fetch = panel(queue, allowlist);
     const pendingCall = fixture.run("bash", args);
     // If pre-execute returns early, expose that instead of waiting on an absent ticket.
@@ -96,6 +96,8 @@ for (const action of ["approve", "reject", "cancel"]) {
       assert.equal(card.id, ticket.id);
       assert.equal(card.sessionId, fixture.root);
       assert.equal(card.requesterName, "worker/nested");
+      assert.equal(card.environment.requestedWorkdir, '"."');
+      assert.equal(card.environment.background, true);
       assert.equal(fixture.sideEffects, 0, "the child is still blocked before a panel decision");
       if (action === "cancel") {
         signal.abort();
@@ -125,6 +127,31 @@ for (const action of ["approve", "reject", "cancel"]) {
     }
   });
 }
+
+test("an old standing grant cannot bypass a fresh child approval", { timeout: 3000 }, async () => {
+  const queue = createConsentQueue();
+  const allowlist = createAllowlistStore();
+  const enrolled = Promise.withResolvers();
+  const caller = new AbortController();
+  const fixture = await createGuardFixture({ approval: "never", treeRoot: root, runSignal: caller.signal, allowlist,
+    consentQueue: { ...queue, add(input) { const ticket = queue.add(input); enrolled.resolve(ticket); return ticket; } } });
+  const args = { command: "Remove-Item -Recurse fixture-only.txt" };
+  await allowlist.add({ sessionId: fixture.root, exec: { name: "pwsh", arguments: args }, executionCwd: fixture.root });
+  const call = fixture.run("pwsh", args);
+  try {
+    const ticket = await Promise.race([enrolled.promise, call.then(() => assert.fail("legacy grant bypassed the live child queue"))]);
+    assert.equal(fixture.sideEffects, 0);
+    assert.equal((await panel(queue, allowlist)(root.id, { id: ticket.id, action: "reject" })).status, 200);
+    assert.equal((await call).decision.info.reason, "plugin-survey-rejected");
+    assert.equal(fixture.sideEffects, 0);
+    const [old] = await allowlist.list(fixture.root);
+    assert.equal(old.hits, 0, "old data was neither consulted nor destructively migrated");
+  } finally {
+    caller.abort();
+    await call.catch(() => {});
+    await fixture.cleanup();
+  }
+});
 
 test("an unverified child is not downgraded to a legacy signature-only ticket", async () => {
   const queue = createConsentQueue();
@@ -189,6 +216,10 @@ test("an approved child cannot dispatch if the guard unloads during the final au
     const { decision } = await call;
     assert.equal(decision.kind, "deny");
     assert.equal(decision.info.reason, "review-cancelled");
+    const [candidate, correction] = fixture.records.map(({ audit }) => audit);
+    assert.equal(candidate.childDispatch, "pending-host");
+    assert.equal(correction.childDispatch, "aborted-before-host");
+    assert.equal(correction.supersedesAuditId, candidate.auditId);
     assert.equal(caller.signal.aborted, false);
     assert.equal(fixture.sideEffects, 0);
   } finally {
