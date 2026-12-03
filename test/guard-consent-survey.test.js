@@ -21,7 +21,7 @@ test("consent question is a single approval intent with the real call detail", a
 });
 
 test("reject, missing service, aborted signal and unexpected answers never approve", async () => {
-  const reject = { get: () => ({ ask: async () => ({ answers: [{ selected: [CONSENT_REJECT] }] }) }) };
+  const reject = { get: () => ({ ask: async () => ({ answers: [{ id: "decision-engine-consent", selected: [CONSENT_REJECT] }] }) }) };
   assert.equal(await requestConsent({ ctx: reject, exec: execOf(), mandatory: {}, reason: "approval-policy-never" }), "rejected");
   assert.match(await requestConsent({ ctx: { get: () => undefined }, exec: execOf(), mandatory: {}, reason: "approval-policy-never" }), /^unavailable/);
   assert.match(await requestConsent({ ctx: reject, exec: execOf({ agent: undefined }), mandatory: {}, reason: "approval-policy-never" }), /^unavailable/);
@@ -60,7 +60,7 @@ test("a survey rejection stays a denial with its own code", async () => {
 });
 
 test("without the survey switch the policy denial is unchanged", async () => {
-  const fixture = await createGuardFixture({ approval: "never", config: { guardConsentSurvey: false }, userQuestions: async () => ({ answers: [{ selected: [CONSENT_APPROVE] }] }) });
+  const fixture = await createGuardFixture({ approval: "never", config: { guardConsentSurvey: false }, userQuestions: async () => ({ answers: [{ id: "decision-engine-consent", selected: [CONSENT_APPROVE] }] }) });
   try {
     const { decision } = await fixture.run("pwsh", destructive);
     assert.equal(decision.kind, "deny");
@@ -71,7 +71,7 @@ test("without the survey switch the policy denial is unchanged", async () => {
 });
 
 test("an ask without a usable native channel can still be authorized by the card", async () => {
-  const fixture = await createGuardFixture({ approval: "ask", userQuestions: async () => ({ answers: [{ selected: [CONSENT_APPROVE] }] }) });
+  const fixture = await createGuardFixture({ approval: "ask", userQuestions: async () => ({ answers: [{ id: "decision-engine-consent", selected: [CONSENT_APPROVE] }] }) });
   try {
     const { decision } = await fixture.run("pwsh", destructive);
     assert.equal(decision.kind, "allow");
@@ -93,7 +93,7 @@ test("a model denial can be escalated to the user once, and 'always' writes the 
   const added = [];
   const allowlist = { match: async () => undefined, add: async (entry) => { added.push(entry); return { id: "a" }; } };
   const fixture = await createGuardFixture({ approval: "never", choice: "medium", reviewAction: "deny", reviewRationale: "Evidence is incomplete.", allowlist,
-    userQuestions: async () => ({ answers: [{ selected: [CONSENT_ALWAYS] }] }) });
+    userQuestions: async () => ({ answers: [{ id: "decision-engine-consent", selected: [CONSENT_ALWAYS] }] }) });
   try {
     const { decision } = await fixture.run("bash", { command: "node -e 'console.log(1)'", description: "fixture opaque" });
     assert.equal(decision.kind, "allow");
@@ -106,7 +106,7 @@ test("a model denial can be escalated to the user once, and 'always' writes the 
 test("escalation can be turned off, and transport failures are never escalated", async () => {
   const asked = [];
   const fixture = await createGuardFixture({ approval: "never", choice: "medium", reviewAction: "deny", config: { guardConsentEscalation: false },
-    userQuestions: async () => { asked.push(1); return { answers: [{ selected: [CONSENT_APPROVE] }] }; } });
+    userQuestions: async () => { asked.push(1); return { answers: [{ id: "decision-engine-consent", selected: [CONSENT_APPROVE] }] }; } });
   try {
     const { decision } = await fixture.run("bash", { command: "node -e 'console.log(1)'", description: "fixture opaque" });
     assert.equal(decision.kind, "deny");
@@ -120,34 +120,78 @@ test("a cancelled card keeps the original denial instead of aborting the call", 
   try {
     const { decision } = await fixture.run("pwsh", destructive);
     assert.equal(decision.kind, "deny");
-    assert.equal(decision.info.reason, "approval-policy-never");
+    assert.equal(decision.info.reason, "review-cancelled");
+    assert.match(decision.reason, /"next":"stop"/);
     assert.equal(fixture.records[0].audit.consent, "cancelled");
   } finally { await fixture.cleanup(); }
 });
 
-test("a scoped-but-not-live agent retries the unscoped request", async () => {
-  let calls = 0;
-  const ctx = { get: () => ({ async ask(request) {
-    calls += 1;
-    if (request.agent !== undefined) { const e = new Error("not live"); e.code = "CALLER_NOT_LIVE"; throw e; }
-    return { answers: [{ selected: [CONSENT_APPROVE] }] };
-  } }) };
-  assert.equal(await requestConsent({ ctx, exec: execOf(), mandatory: {}, reason: "approval-policy-never" }), "approved");
-  assert.equal(calls, 2);
+test("an inactive wrapper can only retry through the live owner of the same session", async () => {
+  const exec = execOf();
+  const root = { ...exec.agent };
+  let candidate = root;
+  const owners = [];
+  const ctx = { get: (name) => name === "subagents" ? { rootOf: () => candidate } : { async ask({ agent }) {
+    owners.push(agent);
+    if (agent === exec.agent) throw Object.assign(new Error("not live"), { code: "CALLER_NOT_LIVE" });
+    return { answers: [{ id: "decision-engine-consent", selected: [CONSENT_APPROVE] }] };
+  } } };
+  const run = () => requestConsent({ ctx, exec, mandatory: {}, reason: "approval-policy-never" });
+  assert.equal(await run(), "approved");
+  candidate = { ...root, session: { ...root.session } }; // even a matching ID cannot substitute for the live object
+  assert.equal(await run(), "unavailable:CALLER_NOT_LIVE");
+  candidate = undefined;
+  assert.equal(await run(), "unavailable:CALLER_NOT_LIVE");
+  assert.deepEqual(owners, [exec.agent, root, exec.agent, exec.agent]);
 });
 
-test("an immediate retry after a one-shot approval does not ask again", async () => {
-  let asked = 0;
-  const fixture = await createGuardFixture({ approval: "never", userQuestions: async () => { asked += 1; return { answers: [{ selected: [CONSENT_APPROVE] }] }; } });
+test("approval answers must match the question and contain exactly one choice", async () => {
+  const approve = { id: "decision-engine-consent", selected: [CONSENT_APPROVE] };
+  for (const answers of [[{ ...approve, id: "other-question" }], [approve, approve], [{ ...approve, selected: [CONSENT_REJECT, CONSENT_APPROVE] }]]) {
+    const ctx = { get: () => ({ ask: async () => ({ answers }) }) };
+    assert.match(await requestConsent({ ctx, exec: execOf(), mandatory: {}, reason: "approval-policy-never" }), /^unavailable/);
+  }
+});
+
+test("declining the plugin card under ask does not fall through to native approval", async () => {
+  const fixture = await createGuardFixture({ approval: "ask", userQuestions: async () => ({ answers: [{ id: "decision-engine-consent", selected: [CONSENT_REJECT] }] }) });
   try {
-    const first = await fixture.run("pwsh", destructive);
-    assert.equal(first.decision.kind, "allow");
-    const second = await fixture.run("pwsh", destructive);
-    assert.equal(second.decision.kind, "allow");
-    assert.equal(asked, 1, "the retry must reuse the recent approval");
-    assert.equal(fixture.records[1].audit.reasonCode, "plugin-survey-approved");
-    const other = await fixture.run("pwsh", { command: "rm -rf /tmp/fixture-other", description: "fixture" });
-    assert.equal(other.decision.kind, "allow");
-    assert.equal(asked, 2, "a different command still asks");
+    const { decision } = await fixture.run("pwsh", destructive);
+    assert.equal(decision.kind, "deny");
+    assert.equal(decision.info.reason, "plugin-survey-rejected");
+    assert.equal(fixture.sideEffects, 0);
   } finally { await fixture.cleanup(); }
 });
+
+test("a direct one-shot approval cannot authorize an unchanged retry", async () => {
+  let asked = 0;
+  const fixture = await createGuardFixture({ approval: "never", userQuestions: async ({ questions }) => ({
+    answers: [{ id: questions[0].id, selected: [++asked === 1 ? CONSENT_APPROVE : CONSENT_REJECT] }],
+  }) });
+  try {
+    assert.equal((await fixture.run("pwsh", destructive)).decision.kind, "allow");
+    assert.equal((await fixture.run("pwsh", destructive)).decision.kind, "deny");
+    assert.equal(asked, 2);
+    assert.equal(fixture.sideEffects, 1);
+  } finally { await fixture.cleanup(); }
+});
+
+for (const selection of [CONSENT_APPROVE, CONSENT_ALWAYS]) {
+  test(`an answer to a withdrawn direct card cannot run or grant access (${selection})`, async () => {
+    const controller = new AbortController();
+    const added = [];
+    const fixture = await createGuardFixture({ approval: "never", runSignal: controller.signal,
+      allowlist: { add: async (entry) => added.push(entry) },
+      userQuestions: async ({ questions }) => {
+        controller.abort(new Error("caller withdrew"));
+        return { answers: [{ id: questions[0].id, selected: [selection] }] };
+      },
+    });
+    try {
+      const { decision } = await fixture.run("pwsh", destructive);
+      assert.equal(decision.info.reason, "review-cancelled");
+      assert.equal(fixture.sideEffects, 0);
+      assert.deepEqual(added, []);
+    } finally { await fixture.cleanup(); }
+  });
+}

@@ -14,13 +14,15 @@ function fixture() {
   writeFileSync(configPath, "enabled: false\n");
   const routes = new Map();
   const llm = { listProviders: () => [{ id: "fixture", name: "Fixture" }], listModels: async () => [{ id: "model", name: "Review" }], resolveModelInfo: async () => ({ reasoning: { efforts: [{ id: "medium", name: "Medium" }] } }) };
-  const services = { llm, connection: { fetch: { register: (route) => routes.set(route.path, route) } } };
-  apply({ logger: { info() {}, warn() {}, debug() {} }, get: (name) => services[name], on() {}, inject(_names, callback) { callback(); }, plugin() {}, effect() {} }, {});
+  const contexts = [];
+  const systemPrompt = { context: (definition) => contexts.push(definition), getContextOrder: (key) => key === "APPROVAL_POLICY" ? 200 : undefined };
+  const services = { llm, systemPrompt, connection: { fetch: { register: (route) => routes.set(route.path, route) } } };
+  apply({ logger: { info() {}, warn() {}, debug() {} }, get: (name) => services[name], on() {}, inject(_names, callback) { callback(services); }, plugin() {}, effect() {} }, {});
   const request = async (path, method = "GET", body) => {
     const response = await routes.get(path.split("?")[0]).fetch(new Request(`http://fixture.local${path}`, { method, ...(body ? { body: JSON.stringify(body) } : {}) }));
     return { status: response.status, body: await response.json() };
   };
-  return { request, configPath, cleanup() { if (previous === undefined) delete process.env.DSH_HOME; else process.env.DSH_HOME = previous; rmSync(home, { recursive: true, force: true, maxRetries: 8, retryDelay: 30 }); } };
+  return { request, configPath, contexts, cleanup() { if (previous === undefined) delete process.env.DSH_HOME; else process.env.DSH_HOME = previous; rmSync(home, { recursive: true, force: true, maxRetries: 8, retryDelay: 30 }); } };
 }
 
 test("四种Fallback及任意宿主model/effort完整保存并回显，不静默丢字段", async () => {
@@ -50,6 +52,50 @@ test("非法Fallback/模式/多行模型标识在写盘前拒绝", () => {
   for (const patch of [{ guardFallback: "anything" }, { pointAuthorize: "true" }, { guardEnabled: "true" }, { guardPolicyMode: "legacy" }, { guardFallbackModel: "model\nsecret: value" }, { guardFallbackProvider: 1 }]) {
     assert.equal(validateProviderPatch(patch, DEFAULTS).ok, false, JSON.stringify(patch));
   }
+});
+
+test("approval recovery context follows host policy order and current plugin mode", async () => {
+  const env = fixture();
+  try {
+    assert.equal(env.contexts.length, 1);
+    const [prompt] = env.contexts;
+    const context = { agent: { session: {} } };
+    assert.equal(prompt.order, 201);
+    assert.equal(prompt.text(context), "");
+    await env.request("/api/decision-engine/config", "PUT", { enabled: true, pointAuthorize: "enforce" });
+    const active = prompt.text(context);
+    assert.match(active, /does not disable Decision Engine's separate human confirmation/);
+    assert.match(active, /approval-wait-timeout.*same tool and arguments once through normal review/);
+    assert.match(active, /quoted receipts/);
+    assert.match(active, /Never self-approve/);
+    assert.equal(prompt.text({}), "");
+    await env.request("/api/decision-engine/config", "PUT", { guardConsentSurvey: false });
+    assert.equal(prompt.text(context), "");
+    await env.request("/api/decision-engine/config", "PUT", { guardConsentSurvey: true, pointAuthorize: "observe" });
+    assert.equal(prompt.text(context), "");
+  } finally { env.cleanup(); }
+});
+
+test("approval wait default, range, and config persistence are independent of model timeout", async () => {
+  const env = fixture();
+  try {
+    const before = (await env.request("/api/decision-engine/status")).body;
+    assert.equal(before.guardConsentTimeoutSeconds, 120);
+    for (const value of [0, 601, 1.5, "120", null]) {
+      const result = await env.request("/api/decision-engine/config", "PUT", { guardConsentTimeoutSeconds: value });
+      assert.equal(result.status, 400);
+    }
+    assert.doesNotMatch(readFileSync(env.configPath, "utf8"), /guardConsentTimeoutSeconds/);
+    for (const value of [1, 600]) {
+      const result = await env.request("/api/decision-engine/config", "PUT", { guardConsentTimeoutSeconds: value });
+      assert.equal(result.status, 200);
+      assert.equal(result.body.guardConsentTimeoutSeconds, value);
+      const after = (await env.request("/api/decision-engine/status")).body;
+      assert.equal(after.guardConsentTimeoutSeconds, value);
+      assert.equal(after.timeoutMs, before.timeoutMs);
+    }
+    assert.match(readFileSync(env.configPath, "utf8"), /guardConsentTimeoutSeconds: 600/);
+  } finally { env.cleanup(); }
 });
 
 test("structured reason switches are updatable through the config route", async () => {

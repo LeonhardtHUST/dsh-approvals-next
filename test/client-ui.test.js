@@ -3406,6 +3406,25 @@ test("工具授权：off/observe/enforce 三态同步写 /config 的三个键", 
   assert.equal(body2.guardEnabled, true);
 });
 
+test("插件审批等待按秒回显，编辑后保存到独立配置项", async () => {
+  const { tree } = await render(stateWith({ guardConsentTimeoutSeconds: 120 }), { slots: { [SLOTS.decisions]: decisionsFixture } });
+  const input = findNode(tree, (node) => node.type === "input" && node.props?.["aria-label"] === "插件审批等待时间（秒）");
+  assert.equal(input.props.defaultValue, 120);
+  assert.equal(input.props.max, 600);
+  const stub = stubFetch();
+  try {
+    const invalid = { value: "601" };
+    input.props.onBlur({ currentTarget: invalid });
+    assert.equal(invalid.value, "120");
+    assert.equal(stub.calls.length, 0);
+    input.props.onBlur({ currentTarget: { value: "240" } });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const request = stub.calls.find((item) => item.url.endsWith("/api/decision-engine/config"));
+    assert.equal(JSON.parse(request.init.body).guardConsentTimeoutSeconds, 240);
+    assert.equal(Object.hasOwn(JSON.parse(request.init.body), "timeoutMs"), false);
+  } finally { stub.restore(); }
+});
+
 test("工具授权文案：不承诺 off/observe 也有拦截保护", async () => {
   // 安全承诺必须是**可核对的事实**：off 完全不拦、observe 只记录。
   const { text } = await render(stateWith({}), { slots: { [SLOTS.decisions]: decisionsFixture } });

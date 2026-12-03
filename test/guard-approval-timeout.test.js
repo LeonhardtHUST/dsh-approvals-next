@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { CONSENT_EXPIRED, CONSENT_TIMED_OUT, requestConsent, waitForPanelSurvey } from "../lib/guard/consent.js";
+import { CONSENT_APPROVE, CONSENT_EXPIRED, CONSENT_TIMED_OUT, PANEL_ACKNOWLEDGE, requestConsent, waitForPanelSurvey } from "../lib/guard/consent.js";
+import { createConsentQueue } from "../lib/guard/consent-queue.js";
+import { createAllowlistStore } from "../lib/guard/session-allowlist.js";
 import { createGuardFixture } from "./helpers/guard-fixture.js";
 
 const destructiveCall = { command: "Remove-Item -Recurse fixture-only.txt" };
@@ -75,7 +77,7 @@ test("插件确认卡自己的计时器到期返回超时", async () => {
   const ctx = { get: () => ({ ask: abortedAnswerer() }) };
   const result = await requestConsent({
     ctx,
-    exec: { name: "pwsh", arguments: destructiveCall, agent: {}, signal: new AbortController().signal },
+    exec: { name: "pwsh", arguments: destructiveCall, agent: { session: {} }, signal: new AbortController().signal },
     mandatory: { reasonCodes: ["destructive-operation-requires-approval"] },
     reason: "approval-policy-never",
     timeoutMs: 1000,
@@ -89,7 +91,7 @@ test("确认卡答案晚于计时器返回时仍按超时处理", async () => {
   const ctx = { get: () => ({ ask: lateAnswerer(1200, { answers: [{ selected: ["批准本次调用"] }] }) }) };
   const result = await requestConsent({
     ctx,
-    exec: { name: "pwsh", arguments: destructiveCall, agent: {}, signal: new AbortController().signal },
+    exec: { name: "pwsh", arguments: destructiveCall, agent: { session: {} }, signal: new AbortController().signal },
     mandatory: { reasonCodes: ["destructive-operation-requires-approval"] },
     reason: "approval-policy-never",
     timeoutMs: 1000,
@@ -99,9 +101,8 @@ test("确认卡答案晚于计时器返回时仍按超时处理", async () => {
 
 test("面板等待超时的拦截给出超时文案、可重试回执，而不是审查已取消", async () => {
   // 只缩短等待预算；队列本身仍是真实实现之外的固定票据。
-  const expiresAt = Date.now() + 40;
   const queue = {
-    add: (entry) => ({ id: "q-timeout", ...entry, expiresAt }),
+    add: (entry) => ({ id: "q-timeout", ...entry, expiresAt: Date.now() + 250 }),
     list: () => [],
     take: () => undefined,
     size: () => 1,
@@ -121,7 +122,7 @@ test("面板等待超时的拦截给出超时文案、可重试回执，而不�
     const receipt = JSON.parse(decision.reason.split("DecisionReceiptV1: ")[1]);
     assert.equal(receipt.action, "deny");
     assert.equal(receipt.code, "approval-wait-timeout");
-    assert.equal(receipt.next, "await_plugin_consent");
+    assert.equal(receipt.next, "retry_once_to_request_approval");
     assert.equal(fixture.sideEffects, 0);
     assert.equal(fixture.records[0].audit.reasonCode, "approval-wait-timeout");
     assert.equal(fixture.records[0].audit.consent, CONSENT_TIMED_OUT, "audit must not claim the panel is still queued");
@@ -151,7 +152,7 @@ test("面板等待期间调用自身到期时，终局也是审批超时", async
     assert.match(decision.reason, /审批等待超时/);
     const receipt = JSON.parse(decision.reason.split("DecisionReceiptV1: ")[1]);
     assert.equal(receipt.code, "approval-wait-timeout");
-    assert.equal(receipt.next, "await_plugin_consent");
+    assert.equal(receipt.next, "retry_once_to_request_approval");
     assert.equal(fixture.sideEffects, 0);
     assert.equal(fixture.records[0].audit.consent, CONSENT_TIMED_OUT);
   } finally { await fixture.cleanup(); }
@@ -178,6 +179,39 @@ test("没有可识别超时原因的调用中止仍是取消，不会被升级�
     assert.equal(decision.kind, "deny");
     assert.equal(decision.info.reason, "review-cancelled");
     assert.match(decision.reason, /审查已取消/);
-    assert.equal(fixture.records[0].audit.consent, "queued");
+    assert.equal(fixture.records[0].audit.consent, "cancelled");
   } finally { await fixture.cleanup(); }
 });
+
+for (const channel of ["panel", "card"]) {
+  test(`configured wait applies to ${channel}; an unchanged retry under never still goes through approval`, { timeout: 5000 }, async () => {
+    const consentQueue = channel === "panel" ? createConsentQueue() : undefined;
+    const allowlist = createAllowlistStore();
+    let asks = 0;
+    let approve = false;
+    const fixture = await createGuardFixture({ approval: "never", config: { guardConsentTimeoutSeconds: 1 }, consentQueue, allowlist,
+      userQuestions: async (request) => {
+        asks += 1;
+        if (!approve) return abortedAnswerer()(request);
+        if (consentQueue) {
+          const [ticket] = consentQueue.list(request.agent.session.id);
+          const decided = consentQueue.take(ticket.id, "approve");
+          await allowlist.add({ ...decided, oneShot: true });
+        }
+        return { answers: [{ id: request.questions[0].id, selected: [consentQueue ? PANEL_ACKNOWLEDGE : CONSENT_APPROVE] }] };
+      },
+    });
+    try {
+      const { decision } = await fixture.run("pwsh", destructiveCall);
+      assert.equal(decision.info.reason, "approval-wait-timeout");
+      assert.match(decision.reason, /retry_once_to_request_approval/);
+      assert.equal(asks, 1);
+      assert.equal(fixture.sideEffects, 0);
+      if (consentQueue) assert.equal(consentQueue.list(fixture.root).length, 1, "wait timeout does not expire the ticket");
+      approve = true; // human answer, not a chat string
+      assert.equal((await fixture.run("pwsh", destructiveCall)).decision.kind, "allow");
+      assert.equal(asks, 2);
+      assert.equal(fixture.sideEffects, 1);
+    } finally { await fixture.cleanup(); }
+  });
+}

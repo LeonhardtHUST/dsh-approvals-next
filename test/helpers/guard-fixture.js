@@ -26,6 +26,9 @@ export async function createGuardFixture(options = {}) {
   const session = { id: root, header: { cwd: root }, requestHeader: () => ({ config: { provider: "fixture", model: "review", reasoningEffort: "medium" } }), snapshotEvents: () => [{ type: "user/message", seq: 1, data: { source: { kind: "user" }, content: [{ type: "text", text: "Only edit fixture files and review the task." }] } }, ...approvalEvents] };
   const agent = { id: session.id, session, ...(options.injectNotice ? { inject: options.injectNotice } : {}) };
   const services = {
+    workingDirectory: { get: () => root, ensure: async (agent, signal) => hooks.get("working-directory/access")(
+      { agent, path: null, signal }, async () => services.workingDirectory.get(agent.session),
+    ) },
     tools: {
       guard(callback) { monotonicGuard = callback; return () => {}; },
       ...(options.askUserTool === undefined ? {} : {

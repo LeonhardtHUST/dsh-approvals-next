@@ -8,8 +8,17 @@
 - `plugin_decision` 仅表达插件证据。`withDecisionHostResult` 保留原裁决，调用方校验 token（旧宿主同一执行对象）、session、call、tool 和原始参数摘要后才传 `identityMatched: true`。没有匹配就不生成关联结果。`execution_guard` 错配或缺审查使用新建的最小拒绝结果、`auditId=null`，不传旧调用事实。不要把执行守卫另计为第三审计阶段。
 - `matched_host_event` 只能来自同会话、满足审查后顺序的匹配原生事件。原生拒绝的文案不归因给用户；无 actor 证据为 `unknown`。现有监听器没有可用的用户备注，`userReason` 为 `null`。`allowed-once`、`reported-success` 和 `reported-error` 都不支持推断 `host.finalAction`。
 - [createCallerReceipt](../../lib/guard/caller-receipt.js) 只在实际动作已知时返回回执。审批策略/通道拒绝的 code 和真实策略 trigger 分层。observe 使用 `authorize-observe-defer-to-host`；候选 deny 不等于实际 deny。普通的回执只含受控字段，自由理由默认不投影；无匹配事件且出口不允许时不发送 `approval`。
-- 恢复码：`stop`、`after_change`、`await_native_approval`、`not_applicable` 是本地重试状态；`stop`、`await_native_approval`、`stop_until_approval_available`、`correct_request`、`check_review_service` 是可发送的下一步。无法容纳完整核心 JSON 时返回 `null`，由调用方保留原合法错误出口，不切断序列化文本。结果、回执和理由硬边界分别为 8 KiB、2 KiB、160 码点且 512 B。
+- 恢复码：`stop`、`after_change`、`await_native_approval`、`not_applicable` 是本地重试状态；`stop`、`await_native_approval`、`await_plugin_consent`、`retry_once_to_request_approval`、`stop_until_approval_available`、`correct_request`、`check_review_service` 是可发送的下一步。无法容纳完整核心 JSON 时返回 `null`，由调用方保留原合法错误出口，不切断序列化文本。结果、回执和理由硬边界分别为 8 KiB、2 KiB、160 码点且 512 B。
 - [projectPublicRationale](../../lib/guard/explanation.js) 在完整、已受流上限约束的模型理由上检查控制字符、标记、路径、URL、凭据形态和当次调用的已知敏感字面量，再检查大小。超限与敏感均整条省略。模式匹配不是泄露检测的完备保证，敏感字面量不落盘；自由理由不发送给调用模型。
+
+## 代理如何恢复插件审批
+
+- 生效模式下，[运行时提示](../../lib/guard/notices.js)跟在宿主原生审批策略之后，每轮重新组装，不替换宿主提示。`never` 禁止原生审批与请求沙箱提权，不等于关闭 Decision Engine 自己的人工确认。硬拒绝和不可用仍应停止，以真实的最新调用结果为准。
+- `plugin-consent-required` / `await_plugin_consent`：先等用户处理对应会话的票据。用户告知已在面板批准，可对原未执行的调用原样重试一次，由运行时验证；用户报告票据消失并要求重发，也可原样发起一次新请求，但不是批准。通知绑定原调用和票据，不再要求第二份问卷。
+- `approval-wait-timeout` / `retry_once_to_request_approval`：等待已结束；工具未执行。只有用户明确要求重发时才原样重试一次，不能自动循环、请求提权或以聊天代替审批。超时可能早于面板票据失效，不能从超时推断票据已被删掉。明确拒绝或取消不能按超时处理。
+- 审批问卷只承认匹配的单选结构化答复；不把当前会话无法绑定的请求转给全局答复者或其他会话。直接确认卡的单次批准只属于还在等待的原调用，撤回后迟到的批准不会留下一次性或长期授权。面板的一次性配额由原等待调用与重试共用并单次消费，不落盘、重启不恢复；已有的会话级授权仍可持续。
+- Shell 授权签名绑定完整原始参数及宿主 `workingDirectory.ensure()` 验证的当前基准目录；批准后重查，单调执行守卫在分发前再核对宿主声明的目录和原始参数。不折叠命令空白，不忽略 `workdir`，不以初始会话目录代替有效目录。拿不到执行期核对能力则不走插件 Shell 授权；历史仅按规范化命令记下的授权需重新确认。分发时在本次执行的异步作用域内核对 `working-directory/access` 实际交给 Bash/Pwsh 的目录；如果宿主在准备阶段之后恢复或切换目录，阻断工具执行。不修改工具入参，不替代宿主对最终路径和沙箱的检查。
+- `guardConsentTimeoutSeconds`（设置 → 守卫行为 → 插件审批等待时间）默认 120，范围 1–600 整数秒，只影响新进入插件等待的调用，不改变原生审批、模型审查预算或面板 TTL。
 
 ## 安装版宿主预检：DSH / dsh-tools 0.2.2-rc.5
 

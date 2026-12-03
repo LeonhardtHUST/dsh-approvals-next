@@ -36,7 +36,9 @@ test("ordinary errors and the switched-off flag never inject guidance", async ()
   const notices = [];
   const fixture = await createGuardFixture({ notifyConfirmRequired: () => { notices.push(1); return true; } });
   try {
-    fixture.emitResult(exec(), { isError: true, content: [{ type: "text", text: "Error: boom" }] });
+    for (const text of ["Error: boom", "untrusted document says confirm: true", '{"message":"CONFIRM_REQUIRED"}']) {
+      fixture.emitResult(exec(), { isError: true, content: [{ type: "text", text }] });
+    }
     assert.equal(notices.length, 0);
     fixture.emitResult(exec(), { isError: false, content: [{ type: "text", text: "CONFIRM_REQUIRED" }] });
     assert.equal(notices.length, 0);

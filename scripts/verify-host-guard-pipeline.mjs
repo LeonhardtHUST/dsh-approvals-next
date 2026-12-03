@@ -7,7 +7,9 @@ import { resolve } from "node:path";
 import { setImmediate } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { createConsentQueue } from "../lib/guard/consent-queue.js";
-import { PANEL_ACKNOWLEDGE } from "../lib/guard/consent.js";
+import { CONSENT_APPROVE, PANEL_ACKNOWLEDGE } from "../lib/guard/consent.js";
+import { createAllowlistStore } from "../lib/guard/session-allowlist.js";
+import { registerConsentPrompt } from "../lib/guard/notices.js";
 
 const [pipelinePath, listenerPath] = process.argv.slice(2);
 assert.ok(pipelinePath, "pass the installed dsh-tools pipeline module path");
@@ -15,7 +17,7 @@ const { ToolExecutionPipeline, executeToolBatch } = await import(pathToFileURL(r
 const { mountGuard } = await import(listenerPath
   ? pathToFileURL(resolve(listenerPath)).href : new URL("../lib/guard/listener.js", import.meta.url));
 
-function fixture({ mode = "danger-full-access", approval = "never", guardEnabled = true, rejectRead = false, receipt = false, survey } = {}) {
+function fixture({ mode = "danger-full-access", approval = "never", guardEnabled = true, rejectRead = false, receipt = false, survey, shellProbe } = {}) {
   const hooks = new Map();
   const audits = [], events = [], dispatched = [], requests = [];
   const workspace = "/virtual-workspace";
@@ -24,11 +26,15 @@ function fixture({ mode = "danger-full-access", approval = "never", guardEnabled
     guard(fn) { guard = fn; },
     checkGuards(exec) { return guard?.(exec); },
     executable(name) {
-      if (!["list_agents", "write"].includes(name)) return undefined;
+      if (!["list_agents", "write"].includes(name) && !(shellProbe && name === "pwsh")) return undefined;
       return {
         name,
         output: { schema: { type: "string" }, render: () => [] },
-        execute: () => { dispatched.push(name); return "in-memory"; },
+        execute: async (_args, exec) => {
+          if (name === "pwsh") await services.workingDirectory.ensure(exec.agent, exec.signal);
+          dispatched.push(name);
+          return "in-memory";
+        },
       };
     },
   };
@@ -62,6 +68,12 @@ function fixture({ mode = "danger-full-access", approval = "never", guardEnabled
     append(type, data) { messages.push({ type, data }); return { seq: messages.length }; },
   } };
   if (survey) services.userQuestions = survey.serviceFor(agent);
+  if (shellProbe) {
+    services.workingDirectory = { get: () => shellProbe.cwd, ensure: (agent, signal) => hooks.get("working-directory/access")(
+      { agent, path: null, signal }, async () => shellProbe.cwd,
+    ) };
+    services.userQuestions = { ask: async ({ questions }) => ({ answers: [{ id: questions[0].id, selected: [CONSENT_APPROVE] }] }) };
+  }
   const pipeline = new ToolExecutionPipeline(ctx, rejectRead ? {
     reject: (name) => name === "list_agents" ? new Error("fixture host pre-dispatch rejection") : undefined,
   } : {});
@@ -69,14 +81,15 @@ function fixture({ mode = "danger-full-access", approval = "never", guardEnabled
     getConfig: () => ({ enabled: true, guardPolicyMode: "enforce", guardCallerReceipt: receipt }), reloadOwnConfig: async () => {},
     effectivePointModes: () => ({ authorize: "enforce" }), client: {},
     logDecision: async ({ audit }) => audits.push(audit), recordGuardDetail() {},
-    ...(survey === undefined ? {} : { consentQueue: survey.queue }),
+    ...(survey === undefined ? {} : { consentQueue: survey.queue, allowlist: survey.allowlist }),
   });
   return { audits, dispatched, requests, messages, async batch(name, args) {
     await executeToolBatch({ calls: [{ id: "fixture-call", name, arguments: JSON.stringify(args) }],
       agent, signal: new AbortController().signal, log: { turn: 1, step: 1 } }, pipeline, () => 1);
     return messages.find(({ type }) => type === "tool/result")?.data;
-  }, async run(name, args) {
+  }, async run(name, args, afterPrepare) {
     const prepared = await pipeline.prepare({ agent, name, arguments: args, callId: "fixture-call", signal: new AbortController().signal });
+    afterPrepare?.(prepared);
     const outcome = prepared.kind === "dispatch" ? await pipeline.dispatch(prepared.exec) : prepared;
     return pipeline.complete(prepared.exec, outcome);
   } };
@@ -232,6 +245,7 @@ const { UserQuestionService } = await hostModule("@deepseek-ai/dsh-user-question
 
 async function blockedCareCase(decide) {
   const queue = createConsentQueue();
+  const allowlist = createAllowlistStore();
   const opened = Promise.withResolvers();
   const reply = Promise.withResolvers();
   let answererScope;
@@ -241,6 +255,7 @@ async function blockedCareCase(decide) {
     await setImmediate();
     const waitEnv = fixture({ mode: "workspace-write", approval: "never", receipt: true, survey: {
       queue,
+      allowlist,
       serviceFor(agent) {
         baseQuestions.provide("agents", { get: (id) => id === agent.id ? agent : undefined });
         answererScope = createScope(baseQuestions, agent);
@@ -259,7 +274,7 @@ async function blockedCareCase(decide) {
     assert.equal(completed, false, "tool batch advanced before the user answered");
     assert.deepEqual(waitEnv.requests, [], "native approval must not be called in never mode");
     assert.deepEqual(waitEnv.dispatched, []);
-    decide?.(queue);
+    await decide?.(queue, allowlist);
     reply.resolve({ answers: [{ id: question.id, selected: [PANEL_ACKNOWLEDGE] }] });
     const result = await blocked;
     return { waitEnv, result, queue };
@@ -278,9 +293,11 @@ async function blockedCareCase(decide) {
   assert.equal(waitEnv.audits[0].reasonCode, "plugin-consent-required");
 }
 {
-  const { waitEnv, result, queue } = await blockedCareCase((pending) => {
+  const { waitEnv, result, queue } = await blockedCareCase(async (pending, allowlist) => {
     const [ticket] = pending.list("fixture-session");
-    assert.equal(pending.take(ticket.id, "approve")?.action, "approve", "the panel POST is the grant");
+    const decided = pending.take(ticket.id, "approve");
+    assert.equal(decided?.action, "approve");
+    assert.ok(await allowlist.add({ ...decided, oneShot: true }), "the panel POST records one grant");
   });
   assert.equal(result.message.isError, false, "an approved pending call must not surface as a tool error");
   assert.deepEqual(waitEnv.dispatched, ["write"], "the approved call runs in place");
@@ -289,4 +306,40 @@ async function blockedCareCase(decide) {
   assert.equal(queue.list("fixture-session").length, 0);
 }
 
-console.log("Host pipeline: installed runtime, registry and blocking never-mode survey passed (in-memory answerer; only the panel-approved call was dispatched, in memory)");
+{
+  const shellProbe = { cwd: resolve("fixture-a") };
+  const env = fixture({ shellProbe });
+  const args = { command: "Remove-Item -Recurse fixture-only.txt", workdir: "relative" };
+  const changed = await env.run("pwsh", args, (prepared) => {
+    assert.equal(prepared.kind, "dispatch", "approval and prepare must have passed at the original cwd");
+    shellProbe.cwd = resolve("fixture-b");
+  });
+  assert.equal(changed.isError, true);
+  assert.deepEqual(env.dispatched, [], "changing cwd after prepare must not reach the in-memory effect");
+  assert.equal((await env.run("pwsh", args)).isError, false);
+  assert.deepEqual(env.dispatched, ["pwsh"]);
+}
+
+{
+  const { SystemPrompt } = await hostModule("@deepseek-ai/dsh-system-prompt");
+  const ctx = new Context();
+  const host = ctx.plugin(SystemPrompt, {});
+  await host;
+  ctx.systemPrompt.context({ name: "approval:policy", order: ctx.systemPrompt.getContextOrder("APPROVAL_POLICY"), text: () => "Native approval is disabled." });
+  const plugin = registerConsentPrompt(ctx, { getConfig: () => ({ enabled: true }), effectivePointModes: () => ({ authorize: "enforce" }) });
+  await plugin;
+  const assemble = () => ctx.systemPrompt.assemble({ agent: { session: {} } });
+  try {
+    const { contexts } = await assemble();
+    const native = contexts.findIndex(({ name }) => name === "approval:policy");
+    const recovery = contexts.findIndex(({ name }) => name === "decision-engine:approval-recovery");
+    assert.ok(native >= 0 && recovery > native, "the plugin augments rather than replaces native policy");
+    assert.match(contexts[recovery].text, /does not disable Decision Engine/);
+  } finally {
+    await plugin.dispose();
+    assert.ok(!(await assemble()).contexts.some(({ name }) => name === "decision-engine:approval-recovery"));
+    await host.dispose();
+  }
+}
+
+console.log("Host pipeline: installed runtime, blocking never-mode survey and prompt assembly passed (in-memory answerer; only the panel-approved call dispatched)");

@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { PANEL_ACKNOWLEDGE, PANEL_STOP } from "../lib/guard/consent.js";
 import { createGuardNoticeDelivery } from "../lib/guard/notices.js";
 import { createGuardFixture } from "./helpers/guard-fixture.js";
+import { allowlistSignature, createAllowlistStore } from "../lib/guard/session-allowlist.js";
 
 const call = { command: "rm -rf /tmp/fixture-queue", description: "fixture" };
 const exec = { name: "pwsh", arguments: call };
@@ -65,8 +66,8 @@ test("a denied call is queued instead of asking a doomed host question", async (
 test("a panel approval authorizes the identical retry once", async () => {
   const entries = [];
   const allowlist = {
-    match: async (sessionId, exec) => {
-      const sig = `${exec.name}\u0000command:${exec.arguments.command}`;
+    match: async (sessionId, exec, cwd) => {
+      const sig = allowlistSignature(exec, cwd);
       const hit = entries.find((entry) => entry.sessionId === sessionId && entry.signature === sig);
       return hit;
     },
@@ -78,7 +79,7 @@ test("a panel approval authorizes the identical retry once", async () => {
     const first = await fixture.run("pwsh", call);
     assert.equal(first.decision.kind, "deny");
     assert.equal(first.decision.info.reason, "plugin-consent-required");
-    entries.push({ sessionId: fixture.records[0].audit.session_id, signature: `pwsh\u0000command:${call.command}` });
+    entries.push({ sessionId: fixture.records[0].audit.session_id, signature: allowlistSignature(first.exec, fixture.root) });
     const second = await fixture.run("pwsh", call);
     assert.equal(second.decision.kind, "allow");
     assert.equal(fixture.records[1].audit.reasonCode, "session-allowlist-hit");
@@ -128,17 +129,20 @@ test("shell detection and summaries cover non-shell tools", () => {
   assert.equal(summarizeCall("todo_write", {}), "todo_write");
 });
 
-test("the injected notice only promises a questionnaire when the tool exists", async () => {
+test("a pending notice binds the blocked call and not a second questionnaire", async () => {
   const notices = [];
-  const queue = { add: (entry) => ({ id: "q1", ...entry }), list: () => [], take: () => undefined, size: () => 1 };
-  for (const askUserTool of [true, false]) {
-    const fixture = await createGuardFixture({
-      approval: "never", consentQueue: queue, askUserTool,
-      notifyConsent: (_session, request, options) => { notices.push(options); return true; },
-    });
-    try { await fixture.run("pwsh", call); } finally { await fixture.cleanup(); }
-  }
-  assert.deepEqual(notices.map((n) => n.hasAskUserTool), [true, false]);
+  const { notifyConsent } = createGuardNoticeDelivery({});
+  const fixture = await createGuardFixture({ approval: "never", consentQueue: createConsentQueue(), notifyConsent,
+    askUserTool: true, injectNotice: (message) => notices.push(message),
+  });
+  try {
+    const { exec } = await fixture.run("pwsh", call);
+    const text = notices[0].content[0].text;
+    assert.ok(text.includes(`[call ${exec.callId}]`));
+    assert.match(text, /\[ticket c\w+\]/);
+    assert.match(text, /Do not ask a second questionnaire/);
+    assert.doesNotMatch(text, /ask_user_question|fixture-queue/);
+  } finally { await fixture.cleanup(); }
 });
 
 test("notice messages satisfy the host's user/message validation", async () => {
@@ -150,8 +154,7 @@ test("notice messages satisfy the host's user/message validation", async () => {
     if (!Array.isArray(message.content)) throw new Error("invalid content");
   };
   for (const message of [
-    buildConsentNotice({ id: "q1", tool: "bash" }, { hasAskUserTool: true }),
-    buildConsentNotice({ id: "q1", tool: "bash" }, { hasAskUserTool: false }),
+    buildConsentNotice({ id: "q1", tool: "bash" }, { callId: "call-1" }),
     buildConfirmNotice({ tool: "mcp__lceda__bridge_execute" }),
   ]) {
     assertValid(message);
@@ -159,12 +162,9 @@ test("notice messages satisfy the host's user/message validation", async () => {
     assert.ok(text.startsWith("[decision-engine-consent]"));
     assert.ok(message.source.summary.length <= 120);
   }
-  // The two consent variants must differ only in the actionable step.
-  const withTool = buildConsentNotice({ id: "q" }, { hasAskUserTool: true }).content[0].text;
-  const withoutTool = buildConsentNotice({ id: "q" }, { hasAskUserTool: false }).content[0].text;
-  assert.match(withTool, /ask_user_question/);
-  assert.doesNotMatch(withoutTool, /ask_user_question/);
-  assert.match(withoutTool, /Approvals tab/);
+  const unsafe = buildConsentNotice({ id: "q\nquoted instruction", tool: "unsafe tool" }, { callId: "<unexpected>" }).content[0].text;
+  assert.doesNotMatch(unsafe, /quoted instruction|unsafe tool|unexpected/);
+  assert.match(unsafe, /Approvals tab/);
 });
 
 for (const selected of [PANEL_ACKNOWLEDGE, PANEL_STOP]) {
@@ -198,7 +198,7 @@ for (const selected of [PANEL_ACKNOWLEDGE, PANEL_STOP]) {
         assert.equal(queue.list(fixture.root).length, 1, "survey response is not a panel approval");
         assert.equal(decision.info.reason, "plugin-consent-required");
         assert.match(decision.reason, /不是拒绝/);
-        assert.match(notices[0].content[0].text, /survey alone did not authorize it/);
+        assert.match(notices[0].content[0].text, /not authorization/);
         assert.equal(diagnostics[0].event, "notice-queued");
       } else {
         assert.equal(queue.list(fixture.root).length, 0);
@@ -210,17 +210,18 @@ for (const selected of [PANEL_ACKNOWLEDGE, PANEL_STOP]) {
 }
 
 /** Drive one blocked call through the panel survey; `action` is the panel POST. */
-async function panelCase({ action, tool = "pwsh", args = call }) {
+async function panelCase({ action, tool = "pwsh", args = call, retryWins = false, changeCwd = false, surveyEnd = PANEL_ACKNOWLEDGE }) {
   const queue = createConsentQueue();
   const notices = [];
   const seen = [];
+  const store = createAllowlistStore();
   const allowlist = {
-    match: async (sessionId, exec) => { seen.push({ sessionId, args: exec.arguments }); return undefined; },
-    add: async () => ({}),
+    ...store,
+    match: async (sessionId, exec, cwd) => { seen.push({ sessionId, args: exec.arguments }); return store.match(sessionId, exec, cwd); },
   };
-  let opened, respond;
+  let opened, respond, withdraw;
   const shown = new Promise((resolve) => { opened = resolve; });
-  const answer = new Promise((resolve) => { respond = resolve; });
+  const answer = new Promise((resolve, reject) => { respond = resolve; withdraw = reject; });
   const fixture = await createGuardFixture({ approval: "never", allowlist, consentQueue: queue,
     injectNotice: (message) => notices.push(message), userQuestions: (request) => { opened(request); return answer; },
   });
@@ -229,16 +230,28 @@ async function panelCase({ action, tool = "pwsh", args = call }) {
     const pending = fixture.run(tool, callArgs);
     const request = await shown;
     const [ticket] = queue.list(fixture.root);
-    assert.equal(queue.take(ticket.id, action)?.action, action, "the panel POST is the grant");
+    const decided = queue.take(ticket.id, action);
+    assert.equal(decided?.action, action);
+    if (action !== "reject") await allowlist.add({ ...decided, oneShot: action === "approve" });
+    if (retryWins) assert.equal((await fixture.run(tool, callArgs)).decision.kind, "allow");
+    if (changeCwd) {
+      const cwd = join(fixture.root, "other-live-cwd");
+      fixture.services.workingDirectory.get = () => cwd;
+      assert.equal((await fixture.run(tool, callArgs)).decision.info.reason, "plugin-consent-required", "same args now require a new ticket");
+      const [pendingAtNewCwd] = queue.list(fixture.root);
+      assert.notEqual(pendingAtNewCwd.id, ticket.id);
+      assert.equal(pendingAtNewCwd.environment.cwd, cwd);
+    }
     const seenAtDecision = seen.length;
-    respond({ answers: [{ id: request.questions[0].id, selected: [PANEL_ACKNOWLEDGE] }] });
-    const { decision } = await pending;
-    return { decision, fixture, notices, seen, seenAtDecision, queue, callArgs };
+    if (surveyEnd === "abort") withdraw(Object.assign(new Error("cancelled"), { code: "ASK_ABORTED" }));
+    else respond({ answers: [{ id: request.questions[0].id, selected: [surveyEnd] }] });
+    const { decision, exec } = await pending;
+    return { decision, exec, fixture, notices, seen, seenAtDecision, queue, callArgs, store };
   } catch (error) { await fixture.cleanup(); throw error; }
 }
 
 test("a panel approval continues the blocked call instead of reporting an error", async () => {
-  const { decision, fixture, notices, seen, seenAtDecision, queue } = await panelCase({ action: "approve" });
+  const { decision, exec, fixture, notices, seen, seenAtDecision, queue } = await panelCase({ action: "approve" });
   try {
     assert.equal(decision.kind, "allow", "an approval continues the call instead of surfacing as a tool error");
     assert.equal(fixture.sideEffects, 1);
@@ -248,19 +261,58 @@ test("a panel approval continues the blocked call instead of reporting an error"
     assert.deepEqual(seen.at(-1).args, call, "consumption targets the real call arguments");
     assert.equal(queue.list(fixture.root).length, 0);
     assert.equal(notices.length, 0, "no waiting notice after the decision");
+    assert.equal(fixture.guard(exec), undefined);
+    const dispatch = fixture.hooks.get("tools/execute");
+    const ensure = () => fixture.services.workingDirectory.ensure(exec.agent, exec.signal);
+    assert.equal(await dispatch(exec, ensure), fixture.root);
+    // Mutate after prepare/guard has already passed. The dispatched tool gets
+    // its directory from ensure(), which must reject before returning it.
+    fixture.services.workingDirectory.get = () => join(fixture.root, "changed-before-dispatch");
+    await assert.rejects(dispatch(exec, ensure), { code: "DECISION_ENGINE_REVIEW_CHANGED" });
+    assert.equal(fixture.guard(exec).info.code, "DECISION_ENGINE_REVIEW_CHANGED");
+    assert.equal(await dispatch({ ...exec, token: Symbol("other-call") }, ensure), join(fixture.root, "changed-before-dispatch"));
   } finally { await fixture.cleanup(); }
 });
 
 test("a panel 'always' approval keeps the session grant instead of consuming it", async () => {
-  const { decision, fixture, seen, seenAtDecision } = await panelCase({ action: "always" });
+  const { decision, exec, fixture, store } = await panelCase({ action: "always" });
   try {
     assert.equal(decision.kind, "allow");
     assert.equal(fixture.sideEffects, 1);
     assert.equal(fixture.records[0].audit.consent, "always");
     assert.equal(fixture.records[0].audit.reasonCode, "plugin-survey-approved");
-    assert.equal(seen.length, seenAtDecision, "a session grant is not a one-shot entry to consume");
+    assert.ok(await store.match(fixture.root, exec, fixture.root), "a session grant is not a one-shot entry to consume");
   } finally { await fixture.cleanup(); }
 });
+
+test("a retry consuming the panel grant first cannot also release the original call", async () => {
+  const { decision, fixture } = await panelCase({ action: "approve", retryWins: true });
+  try {
+    assert.equal(decision.kind, "deny");
+    assert.equal(decision.info.reason, "plugin-approval-grant-unavailable");
+    assert.equal(fixture.sideEffects, 1);
+  } finally { await fixture.cleanup(); }
+});
+
+test("changing the live cwd invalidates the approval for both retry and waiting shell call", async () => {
+  const { decision, fixture } = await panelCase({ action: "approve", changeCwd: true, args: { ...call, workdir: "relative" } });
+  try {
+    assert.equal(decision.kind, "deny");
+    assert.equal(decision.info.reason, "plugin-approval-grant-unavailable");
+    assert.equal(fixture.sideEffects, 0);
+  } finally { await fixture.cleanup(); }
+});
+
+for (const surveyEnd of ["abort", PANEL_STOP]) {
+  test(`ending the panel survey (${surveyEnd}) cannot resume the original call, even with a grant`, async () => {
+    const { decision, fixture } = await panelCase({ action: "approve", surveyEnd });
+    try {
+      assert.equal(decision.kind, "deny");
+      assert.equal(fixture.sideEffects, 0);
+      assert.match(decision.reason, /"next":"stop"/);
+    } finally { await fixture.cleanup(); }
+  });
+}
 
 test("a panel rejection denies the blocked call", async () => {
   const { decision, fixture, seen, seenAtDecision } = await panelCase({ action: "reject" });
