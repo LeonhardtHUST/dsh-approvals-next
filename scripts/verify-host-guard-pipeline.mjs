@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { resolve } from "node:path";
-import { setImmediate } from "node:timers/promises";
+import { setImmediate, setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { createConsentQueue } from "../lib/guard/consent-queue.js";
 import { CONSENT_APPROVE, PANEL_ACKNOWLEDGE } from "../lib/guard/consent.js";
@@ -14,10 +14,11 @@ import { registerConsentPrompt } from "../lib/guard/notices.js";
 const [pipelinePath, listenerPath] = process.argv.slice(2);
 assert.ok(pipelinePath, "pass the installed dsh-tools pipeline module path");
 const { ToolExecutionPipeline, executeToolBatch } = await import(pathToFileURL(resolve(pipelinePath)).href);
-const { mountGuard } = await import(listenerPath
-  ? pathToFileURL(resolve(listenerPath)).href : new URL("../lib/guard/listener.js", import.meta.url));
+const guardUrl = listenerPath ? pathToFileURL(resolve(listenerPath)) : new URL("../lib/guard/listener.js", import.meta.url);
+const { mountGuard } = await import(guardUrl);
+const { createConsentPanelRoute } = await import(new URL("./consent-panel.js", guardUrl));
 
-function fixture({ mode = "danger-full-access", approval = "never", guardEnabled = true, rejectRead = false, receipt = false, survey, shellProbe } = {}) {
+function fixture({ mode = "danger-full-access", approval = "never", guardEnabled = true, rejectRead = false, receipt = false, survey, shellProbe, treeRoot } = {}) {
   const hooks = new Map();
   const audits = [], events = [], dispatched = [], requests = [];
   const workspace = "/virtual-workspace";
@@ -68,6 +69,15 @@ function fixture({ mode = "danger-full-access", approval = "never", guardEnabled
     append(type, data) { messages.push({ type, data }); return { seq: messages.length }; },
   } };
   if (survey) services.userQuestions = survey.serviceFor(agent);
+  if (treeRoot) {
+    agent.session.header.origin = "subagent";
+    agent.id = agent.session.id = "fixture-child";
+    agent.ctx = { get: (name) => services[name] };
+    services.subagents = {
+      rootOf(actual) { assert.equal(actual, agent); return treeRoot; },
+      namesOf() { return { self: "worker/nested" }; },
+    };
+  }
   if (shellProbe) {
     services.workingDirectory = { get: () => shellProbe.cwd, ensure: (agent, signal) => hooks.get("working-directory/access")(
       { agent, path: null, signal }, async () => shellProbe.cwd,
@@ -83,9 +93,9 @@ function fixture({ mode = "danger-full-access", approval = "never", guardEnabled
     logDecision: async ({ audit }) => audits.push(audit), recordGuardDetail() {},
     ...(survey === undefined ? {} : { consentQueue: survey.queue, allowlist: survey.allowlist }),
   });
-  return { audits, dispatched, requests, messages, async batch(name, args) {
+  return { audits, dispatched, requests, messages, async batch(name, args, signal = new AbortController().signal) {
     await executeToolBatch({ calls: [{ id: "fixture-call", name, arguments: JSON.stringify(args) }],
-      agent, signal: new AbortController().signal, log: { turn: 1, step: 1 } }, pipeline, () => 1);
+      agent, signal, log: { turn: 1, step: 1 } }, pipeline, () => 1);
     return messages.find(({ type }) => type === "tool/result")?.data;
   }, async run(name, args, afterPrepare) {
     const prepared = await pipeline.prepare({ agent, name, arguments: args, callId: "fixture-call", signal: new AbortController().signal });
@@ -306,6 +316,42 @@ async function blockedCareCase(decide) {
   assert.equal(queue.list("fixture-session").length, 0);
 }
 
+// Exercise a waiting child through the installed native pipeline and plugin HTTP
+// handler. Only the host tree identity and shell effect are in-memory fixtures.
+for (const action of ["approve", "reject"]) {
+  const queue = createConsentQueue();
+  const allowlist = createAllowlistStore();
+  const enrolled = Promise.withResolvers();
+  const signal = AbortSignal.timeout(3000);
+  const treeRoot = { id: "fixture-root", session: { id: "fixture-root" } };
+  const env = fixture({ mode: "workspace-write", receipt: true, treeRoot, shellProbe: { cwd: resolve("fixture-a") }, survey: {
+    queue: { ...queue, add(input) { const ticket = queue.add(input); enrolled.resolve(ticket); return ticket; } },
+    allowlist,
+    serviceFor() {},
+  } });
+  const route = createConsentPanelRoute({ queue, allowlist, reloadConfig: async () => {}, enabled: () => true });
+  const fetchPanel = (viewer, body) => route.fetch(new Request(`http://fixture.invalid${route.path}?sessionId=${viewer}`, body === undefined ? {} : {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
+  }));
+  const run = env.batch("pwsh", { command: "Remove-Item -Recurse fixture-only.txt" }, signal);
+  const ticket = await Promise.race([enrolled.promise, run.then(() => assert.fail("host result arrived without a pending child ticket")),
+    delay(3000, undefined, { ref: false }).then(() => assert.fail("the host did not enqueue a child ticket"))]);
+  assert.deepEqual(env.dispatched, []);
+  const [card] = (await (await fetchPanel(treeRoot.id)).json()).pending;
+  assert.equal(card.id, ticket.id);
+  assert.equal(card.sessionId, "fixture-child");
+  assert.equal(card.requesterName, "worker/nested");
+  assert.equal((await fetchPanel("foreign-root", { id: card.id, action })).status, 404);
+  assert.equal((await fetchPanel(treeRoot.id, { id: card.id, action })).status, 200);
+  assert.equal((await fetchPanel(treeRoot.id, { id: card.id, action })).status, 404);
+  const result = await run;
+  assert.equal(result.message.isError, action === "reject");
+  assert.deepEqual(env.dispatched, action === "approve" ? ["pwsh"] : []);
+  assert.deepEqual(env.requests, [], "the plugin channel must not request native approval under never");
+  assert.deepEqual(await allowlist.list(), [], "no standing or spare one-shot grant survives");
+  assert.equal(queue.list(treeRoot.id).length, 0);
+}
+
 {
   const shellProbe = { cwd: resolve("fixture-a") };
   const env = fixture({ shellProbe });
@@ -342,4 +388,4 @@ async function blockedCareCase(decide) {
   }
 }
 
-console.log("Host pipeline: installed runtime, blocking never-mode survey and prompt assembly passed (in-memory answerer; only the panel-approved call dispatched)");
+console.log("Host pipeline: never-mode survey, root panel approval/rejection of a waiting child, and prompt assembly passed (in-memory fixtures only)");
