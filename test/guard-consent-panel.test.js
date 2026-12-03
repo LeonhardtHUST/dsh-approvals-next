@@ -128,30 +128,32 @@ for (const action of ["approve", "reject", "cancel"]) {
   });
 }
 
-test("an old standing grant cannot bypass a fresh child approval", { timeout: 3000 }, async () => {
-  const queue = createConsentQueue();
-  const allowlist = createAllowlistStore();
-  const enrolled = Promise.withResolvers();
-  const caller = new AbortController();
-  const fixture = await createGuardFixture({ approval: "never", treeRoot: root, runSignal: caller.signal, allowlist,
-    consentQueue: { ...queue, add(input) { const ticket = queue.add(input); enrolled.resolve(ticket); return ticket; } } });
-  const args = { command: "Remove-Item -Recurse fixture-only.txt" };
-  await allowlist.add({ sessionId: fixture.root, exec: { name: "pwsh", arguments: args }, executionCwd: fixture.root });
-  const call = fixture.run("pwsh", args);
-  try {
-    const ticket = await Promise.race([enrolled.promise, call.then(() => assert.fail("legacy grant bypassed the live child queue"))]);
-    assert.equal(fixture.sideEffects, 0);
-    assert.equal((await panel(queue, allowlist)(root.id, { id: ticket.id, action: "reject" })).status, 200);
-    assert.equal((await call).decision.info.reason, "plugin-survey-rejected");
-    assert.equal(fixture.sideEffects, 0);
-    const [old] = await allowlist.list(fixture.root);
-    assert.equal(old.hits, 0, "old data was neither consulted nor destructively migrated");
-  } finally {
-    caller.abort();
-    await call.catch(() => {});
-    await fixture.cleanup();
-  }
-});
+for (const childHeader of [true, false]) {
+  test(`an old standing grant cannot bypass a fresh child approval (${childHeader ? "child header" : "rootOf only"})`, { timeout: 3000 }, async () => {
+    const queue = createConsentQueue();
+    const allowlist = createAllowlistStore();
+    const enrolled = Promise.withResolvers();
+    const caller = new AbortController();
+    const fixture = await createGuardFixture({ approval: "never", treeRoot: root, childHeader, runSignal: caller.signal, allowlist,
+      consentQueue: { ...queue, add(input) { const ticket = queue.add(input); enrolled.resolve(ticket); return ticket; } } });
+    const args = { command: "Remove-Item -Recurse fixture-only.txt" };
+    await allowlist.add({ sessionId: fixture.root, exec: { name: "pwsh", arguments: args }, executionCwd: fixture.root });
+    const call = fixture.run("pwsh", args);
+    try {
+      const ticket = await Promise.race([enrolled.promise, call.then(() => assert.fail("legacy grant bypassed the live child queue"))]);
+      assert.equal(fixture.sideEffects, 0);
+      assert.equal((await panel(queue, allowlist)(root.id, { id: ticket.id, action: "reject" })).status, 200);
+      assert.equal((await call).decision.info.reason, "plugin-survey-rejected");
+      assert.equal(fixture.sideEffects, 0);
+      const [old] = await allowlist.list(fixture.root);
+      assert.equal(old.hits, 0, "old data was neither consulted nor destructively migrated");
+    } finally {
+      caller.abort();
+      await call.catch(() => {});
+      await fixture.cleanup();
+    }
+  });
+}
 
 test("an unverified child is not downgraded to a legacy signature-only ticket", async () => {
   const queue = createConsentQueue();

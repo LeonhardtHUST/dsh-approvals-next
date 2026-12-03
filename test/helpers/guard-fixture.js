@@ -26,7 +26,7 @@ export async function createGuardFixture(options = {}) {
   const session = { id: root, header: { cwd: root }, requestHeader: () => ({ config: { provider: "fixture", model: "review", reasoningEffort: "medium" } }), snapshotEvents: () => [{ type: "user/message", seq: 1, data: { source: { kind: "user" }, content: [{ type: "text", text: "Only edit fixture files and review the task." }] } }, ...approvalEvents] };
   const agent = { id: session.id, session, ...(options.injectNotice ? { inject: options.injectNotice } : {}) };
   if (options.treeRoot) {
-    session.header.origin = "subagent";
+    if (options.childHeader !== false) session.header.origin = "subagent";
     agent.ctx = { get: (name) => services[name] };
   }
   const services = {
