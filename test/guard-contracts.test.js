@@ -1,3 +1,4 @@
+import { validateResolveRequest, encodeResolveRequest, decodeResolveRequest, validateResolveReceipt, PROVIDER_ACTIONS } from '../lib/guard/contracts/provider-v1.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -95,4 +96,91 @@ test('failures preserve distinct outcomes, never encode host execution success',
   for (const status of ['context_insufficient','evidence_insufficient','binding_insufficient','known_danger','policy_denied','approval_unavailable','host_state_unavailable','timeout','cancelled','unavailable','invalid_output'])
     assert.equal(validateReviewFailure({schemaVersion:'review.v2',status,reasonCodes:['synthetic']} ).status,status);
   rejects(() => validateReviewFailure({schemaVersion:'review.v2',status:'executed',reasonCodes:[]}));
+});
+
+const provider = JSON.parse(readFileSync(new URL('./fixtures/contracts/provider-v1.json', import.meta.url), 'utf8'));
+const providerRejects = (fn, code = 'invalid_request') => assert.throws(fn, e => e.code === code);
+test('Provider synthetic golden preserves full feedback and ordered multi-question data', () => {
+  const r = structuredClone(provider.request);
+  assert.deepEqual(decodeResolveRequest(encodeResolveRequest(r)), r);
+  assert.deepEqual(validateResolveReceipt(provider.receipt, r), provider.receipt);
+  assert.deepEqual(validateResolveReceipt({ok:true,receipt:provider.receipt},r).receipt,provider.receipt);
+  for (const action of PROVIDER_ACTIONS) assert.equal(validateResolveRequest({...r,action}).action, action);
+  assert.equal(r.data.answers[1].selected.length,0);
+});
+test('Provider rejects inherited/new prototype actions and client authority sources', () => {
+  for (const action of ['toString','constructor','hasOwnProperty','valueOf','__proto__','custom','allow', {}, null])
+    providerRejects(() => validateResolveRequest({...provider.request,action}));
+  Object.prototype.syntheticProviderAction = true;
+  try { providerRejects(() => validateResolveRequest({...provider.request,action:'syntheticProviderAction'})); }
+  finally { delete Object.prototype.syntheticProviderAction; }
+  for (const field of ['actor','grant','referenceSource','authorityEpoch','hostPermission'])
+    providerRejects(() => validateResolveRequest({...provider.request,[field]:'client'}));
+});
+test('Provider wire rejects lossy data and getters without invoking them', () => {
+  let calls=0;
+  const r=structuredClone(provider.request);
+  Object.defineProperty(r.data,'danger',{enumerable:true,get(){calls++;return true;}});
+  providerRejects(() => validateResolveRequest(r)); assert.equal(calls,0);
+  for (const data of [undefined,NaN,Infinity,-0,1n,new Date(),Array(1),Object.create({x:1}),{x:undefined}])
+    providerRejects(() => validateResolveRequest({...provider.request,data}));
+  providerRejects(() => decodeResolveRequest({toString(){calls++;return '{}';}}),'invalid_json');
+  assert.equal(calls,0);
+});
+test('Provider DE optional decisions use action-specific terminal strings, not execution results', () => {
+  for (const [kind, cases] of Object.entries(provider.decisionCases)) {
+    for (const {action, decision} of cases) {
+      const request={...provider.request,action};
+      const receipt={...provider.receipt,action,decision};
+      for (const result of [receipt, {ok:true,receipt}, {ok:true,receipt,decision}]) {
+        if (kind === 'valid') assert.equal(validateResolveReceipt(result,request), result);
+        else providerRejects(() => validateResolveReceipt(result,request),'invalid_receipt');
+      }
+    }
+  }
+  const receipt={...provider.receipt}; delete receipt.decision;
+  for (const result of [receipt,{ok:true,receipt}]) assert.equal(validateResolveReceipt(result,provider.request),result);
+  for (const decision of ['approved_once', {status:'pending'}, null, 'toString'])
+    providerRejects(() => validateResolveReceipt({ok:true,receipt,decision},provider.request),'invalid_receipt');
+  const approve={...provider.request,action:'approve'};
+  providerRejects(() => validateResolveReceipt({ok:true,receipt:{...provider.receipt,action:'approve',decision:'approved_once'},decision:'approved_rule'},approve),'invalid_receipt');
+  Object.prototype.syntheticDecision = true;
+  try { providerRejects(() => validateResolveReceipt({...provider.receipt,decision:'syntheticDecision'},provider.request),'invalid_receipt'); }
+  finally { delete Object.prototype.syntheticDecision; }
+});
+test('Provider attached items require a real DE terminal status string', () => {
+  const item={interactionKey:provider.receipt.interactionKey,hostEpoch:provider.receipt.hostEpoch,
+    providerEpoch:provider.receipt.providerEpoch,revision:provider.receipt.revision,status:'answered'};
+  for (const status of ['approved_once','approved_rule','rejected','returned_for_edit','cancelled','answered','timed_out','expired']) {
+    const receipt={...provider.receipt}; delete receipt.decision;
+    const result={ok:true,receipt,item:{...item,status}};
+    assert.equal(validateResolveReceipt(result,provider.request),result);
+  }
+  const matching={ok:true,receipt:provider.receipt,item:{...item,sessionId:provider.request.scope.sessionId}};
+  assert.equal(validateResolveReceipt(matching,provider.request),matching);
+  for (const status of ['rejected','expired','approved_once'])
+    providerRejects(() => validateResolveReceipt({...matching,item:{...item,status}},provider.request),'invalid_receipt');
+  for (const sessionId of ['other-session',null,{}])
+    providerRejects(() => validateResolveReceipt({...matching,item:{...item,sessionId}},provider.request),'invalid_receipt');
+  const noDecision={...provider.receipt}; delete noDecision.decision;
+  providerRejects(() => validateResolveReceipt({ok:true,receipt:noDecision,decision:'answered',item:{...item,status:'rejected'}},provider.request),'invalid_receipt');
+  const missing={...item}; delete missing.status;
+  for (const bad of [missing,null,false,0,'',[], ...['pending','unknown','succeeded','toString','',{},null,1,[]].map(status=>({...item,status}))])
+    providerRejects(() => validateResolveReceipt({ok:true,receipt:provider.receipt,item:bad},provider.request),'invalid_receipt');
+});
+test('Provider same-operation receipt correlation fences all identity/version axes', () => {
+  for (const field of ['hostEpoch','providerEpoch','operationId','action','expectedRevision','revision']) {
+    const receipt={...provider.receipt,[field]:field==='revision'?3:field==='expectedRevision'?2:'wrong'};
+    providerRejects(() => validateResolveReceipt(receipt,provider.request),'invalid_receipt');
+  }
+  for (const field of Object.keys(provider.request.interactionKey)) {
+    const receipt=structuredClone(provider.receipt); receipt.interactionKey[field]='wrong';
+    providerRejects(() => validateResolveReceipt({ok:true,receipt},provider.request),'invalid_receipt');
+  }
+  for (const result of [{ok:true}, {...provider.receipt,decision:'pending'},
+    {ok:true,receipt:provider.receipt,operationId:'other'},
+    {ok:true,receipt:provider.receipt,revision:9},
+    {ok:true,receipt:provider.receipt,item:{status:'pending',revision:4}},
+    {...provider.receipt,grant:true}])
+    providerRejects(() => validateResolveReceipt(result,provider.request),'invalid_receipt');
 });
