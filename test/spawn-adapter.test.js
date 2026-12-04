@@ -14,6 +14,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import { mountSpawnPoint } from "../lib/adapters/spawn.js";
+import { mountRoutePoint } from "../lib/adapters/route.js";
 import { forgetSpawnOverride, mountSpawnModelTools } from "../lib/spawn-model-tools.js";
 
 /** 造一个尽量照宿主形状的 ctx：记录监听器、可注入服务。 */
@@ -148,11 +149,23 @@ function mount({ cfg = CFG, runner, llm, services = {} } = {}) {
     telemetry,
     digestRecent,
   });
+  const pending = [];
+  const rawPre = ctx.listeners("tools/pre-execute")[0];
+  const dispatch = ctx.listeners("tools/execute")[0];
+  const rawCreated = ctx.listeners("agent/created")[0];
   return {
     ctx,
     mounted,
-    preExecute: ctx.listeners("tools/pre-execute")[0],
-    created: ctx.listeners("agent/created")[0],
+    rawPre,
+    dispatch,
+    rawCreated,
+    preExecute: async (exec, next) => { pending.push(exec); return rawPre(exec, next); },
+    created: (payload) => {
+      if (pending.length === 0) return rawCreated({ source: "startup", ...payload });
+      assert.equal(pending.length, 1, "concurrent fixtures must dispatch each token explicitly");
+      const exec = pending.shift();
+      return dispatch(exec, () => rawCreated({ source: "startup", ...payload }));
+    },
     disposed: ctx.listeners("agent/disposed")[0],
   };
 }
@@ -161,6 +174,7 @@ function mount({ cfg = CFG, runner, llm, services = {} } = {}) {
 function subagentExec(agent, args = {}) {
   return {
     name: "subagent",
+    token: Symbol("host execution"),
     agent,
     signal: undefined,
     arguments: { prompt: "调研 dsh 的 subagent 生命周期", description: "research", ...args },
@@ -477,54 +491,125 @@ test("set_model 覆盖：clear 之后回到自动判断", async () => {
 
 // --------------------------------------------------------------- 队列语义
 
-test("队列：并行派生按 description 配对，不靠到达顺序", async () => {
-  // 宿主并发执行 create，`agent/created` 的到达顺序与工具调用顺序无关。
-  // 两次派生拿到不同档位时，按 label 配对才不会串。
-  const lead = makeAgent({ sessionId: "lead-18c", origin: undefined });
-  // 显式打开全量枚举：本用例要的是多条候选里两次不同选择。
-  let call = 0;
-  const runner = makeRunner({
-    answer: () => {
-      call += 1;
-      // 两次选不同模型，都不是 lead 当前路由。
-      return call === 1 ? pick("cheap", "cheap-model-a") : pick("cheap", "cheap-model-b");
-    },
-  });
-  const { preExecute, created } = mount({ cfg: { ...CFG, spawnModelEnumerateAll: true }, runner, llm: makeLlm() });
-
-  await preExecute(subagentExec(lead, { description: "research" }), allow);
-  await preExecute(subagentExec(lead, { description: "refactor" }), allow);
-
-  // 故意让「refactor」（第二次派生的）先到达。
-  const refactor = makeAgent({ sessionId: "child-18d", parentSession: "lead-18c" });
-  refactor.session.snapshotEvents = () => [{ type: "subagent/descriptor", data: { label: "refactor" } }];
-  created({ agent: refactor });
-
-  const research = makeAgent({ sessionId: "child-18e", parentSession: "lead-18c" });
-  research.session.snapshotEvents = () => [{ type: "subagent/descriptor", data: { label: "research" } }];
-  created({ agent: research });
-
-  assert.equal(refactor.selected[0].model, "cheap-model-b", "refactor 应拿到自己的选择");
-  assert.equal(research.selected[0].model, "cheap-model-a", "research 应拿到自己的选择");
+test("并发同名和空描述：按宿主执行 token 关联，逆序创建不串路由", async () => {
+  const lead = makeAgent({ sessionId: "lead-concurrent" });
+  const runner = makeRunner({ answer: (_id, input) => pick("cheap", input.task) });
+  const { rawPre, dispatch, rawCreated } = mount({ cfg: { ...CFG, spawnModelEnumerateAll: true }, runner, llm: makeLlm() });
+  for (const description of ["same", ""]) {
+    const a = subagentExec(lead, { description, prompt: "route-a" });
+    const b = subagentExec(lead, { description, prompt: "route-b" });
+    await Promise.all([rawPre(a, allow), rawPre(b, allow)]);
+    const ca = makeAgent({ sessionId: "a", parentSession: "lead-concurrent" });
+    const cb = makeAgent({ sessionId: "b", parentSession: "lead-concurrent" });
+    await Promise.all([
+      dispatch(b, async () => { await Promise.resolve(); rawCreated({ agent: cb, source: "startup" }); }),
+      dispatch(a, async () => { await Promise.resolve(); rawCreated({ agent: ca, source: "startup" }); }),
+    ]);
+    assert.equal(ca.selected[0].model, "route-a");
+    assert.equal(cb.selected[0].model, "route-b");
+  }
 });
 
-test("队列：并行的两次派生各取各的档位", async () => {
-  const lead = makeAgent({ sessionId: "lead-18", origin: undefined });
+test("无可信 dispatch、父会话不符、resume 与 dispatch 完成后的迟到事件均不会消费", async () => {
+  const lead = makeAgent({ sessionId: "lead-scope" });
   withPolicy(lead.session);
+  const { rawPre, dispatch, rawCreated } = mount({ runner: makeRunner({ answer: pick() }), llm: makeLlm() });
+  const exec = subagentExec(lead);
+  await rawPre(exec, allow);
+  const wrong = makeAgent({ sessionId: "wrong", parentSession: "different" });
+  const child = makeAgent({ sessionId: "child", parentSession: "lead-scope" });
+  rawCreated({ agent: child, source: "startup" });
+  await dispatch(exec, async () => {
+    rawCreated({ agent: wrong, source: "startup" });
+    rawCreated({ agent: child, source: "resume" });
+    assert.equal(child.selected.length, 0);
+  });
+  rawCreated({ agent: child, source: "startup" });
+  assert.equal(child.selected.length, 0);
+  assert.equal(wrong.selected.length, 0);
+});
+
+test("旧宿主无 token 时沿用宿主路由，不猜关联", async () => {
+  const lead = makeAgent({ sessionId: "legacy" }); withPolicy(lead.session);
   const runner = makeRunner({ answer: pick() });
-  const { preExecute, created } = mount({ runner, llm: makeLlm() });
+  const { rawPre, rawCreated } = mount({ runner, llm: makeLlm() });
+  const exec = subagentExec(lead); delete exec.token;
+  await rawPre(exec, allow);
+  const child = makeAgent({ sessionId: "legacy-child", parentSession: "legacy" });
+  rawCreated({ agent: child, source: "startup" });
+  assert.equal(runner.asked.length, 0);
+  assert.equal(child.selected.length, 0);
+});
 
-  await preExecute(subagentExec(lead), allow);
-  await preExecute(subagentExec(lead), allow);
+test("中止后的创建事件与作用域结束后保留的异步回调不能应用路由", async () => {
+  const lead = makeAgent({ sessionId: "cancel-parent" }); withPolicy(lead.session);
+  const { rawPre, dispatch, rawCreated } = mount({ runner: makeRunner({ answer: pick() }), llm: makeLlm() });
+  const controller = new AbortController();
+  const exec = { ...subagentExec(lead), signal: controller.signal };
+  await rawPre(exec, allow);
+  const child = makeAgent({ sessionId: "cancel-child", parentSession: "cancel-parent" });
+  await dispatch(exec, async () => {
+    controller.abort();
+    rawCreated({ agent: child, source: "startup" });
+  });
+  assert.equal(child.selected.length, 0);
 
-  const first = makeAgent({ sessionId: "child-18a", parentSession: "lead-18" });
-  const second = makeAgent({ sessionId: "child-18b", parentSession: "lead-18" });
-  created({ agent: first });
-  created({ agent: second });
+  const lateExec = subagentExec(lead);
+  await rawPre(lateExec, allow);
+  let fireLate;
+  await dispatch(lateExec, () => { fireLate = () => rawCreated({ agent: child, source: "startup" }); });
+  fireLate();
+  assert.equal(child.selected.length, 0);
+});
 
-  assert.equal(first.selected.length, 1);
-  assert.equal(second.selected.length, 1);
-  assert.deepEqual(first.selected[0], second.selected[0], "同一档位两次派生应一致");
+test("显式子代理在逐步路由点保留宿主选择，其他子代理仍可路由", async () => {
+  const lead = makeAgent({ sessionId: "explicit-parent" }); withPolicy(lead.session);
+  const spawn = mount({ runner: makeRunner({ answer: pick() }), llm: makeLlm() });
+  const routeRunner = makeRunner({ answer: pick("cheap", "cheap-model") });
+  mountRoutePoint(spawn.ctx, { runner: routeRunner, getConfig: () => ({ ...CFG, routeCheapProvider: "cheap", routeCheapModel: "cheap-model" }), digestRecent, telemetry });
+  const route = spawn.ctx.listeners("agent/request")[0];
+  const explicit = subagentExec(lead, { provider: "explicit", model: "selected", reasoning_effort: "high" });
+  const automatic = subagentExec(lead, { description: "research" });
+  await Promise.all([spawn.rawPre(explicit, allow), spawn.rawPre(automatic, allow)]);
+  const explicitChild = makeAgent({ sessionId: "explicit-child", parentSession: "explicit-parent", provider: "explicit", model: "selected" });
+  const autoChild = makeAgent({ sessionId: "auto-child", parentSession: "explicit-parent" });
+  await spawn.dispatch(explicit, async () => spawn.rawCreated({ agent: explicitChild, source: "startup" }));
+  await spawn.dispatch(automatic, async () => spawn.rawCreated({ agent: autoChild, source: "startup" }));
+  assert.equal(explicitChild.selected.length, 0);
+  assert.equal(autoChild.selected[0].model, "cheap-model");
+  const chosen = { provider: "explicit", model: "selected", reasoningEffort: "high" };
+  const next = () => Promise.resolve(chosen);
+  assert.equal(await route({ agent: explicitChild, turn: 1, step: 1 }, next), chosen);
+  assert.equal(routeRunner.asked.length, 0);
+  const other = await route({ agent: autoChild, turn: 1, step: 1 }, next);
+  assert.equal(other.model, "cheap-model");
+  assert.equal(routeRunner.asked.length, 1);
+});
+
+test("排队较久的显式派发仍保留路由，嵌套无关派发和普通分支保留独立身份", async (t) => {
+  let now = 5000;
+  t.mock.method(Date, "now", () => now);
+  const lead = makeAgent({ sessionId: "delayed-parent" });
+  const spawn = mount({ runner: makeRunner(), llm: makeLlm() });
+  const routeRunner = makeRunner({ answer: pick("cheap", "cheap-model") });
+  mountRoutePoint(spawn.ctx, { runner: routeRunner, getConfig: () => ({ ...CFG, routeCheapProvider: "cheap", routeCheapModel: "cheap-model" }), digestRecent, telemetry });
+  const route = spawn.ctx.listeners("agent/request")[0];
+  const exec = subagentExec(lead, { provider: "explicit", model: "selected", reasoning_effort: "high" });
+  const nested = makeAgent({ sessionId: "nested-child", parentSession: lead.session.id });
+  const fork = makeAgent({ sessionId: "fork-child", parentSession: lead.session.id, origin: "fork" });
+  const child = makeAgent({ sessionId: "delayed-child", parentSession: lead.session.id });
+  await spawn.rawPre(exec, allow);
+  now += 180_000;
+  await spawn.dispatch(exec, async () => {
+    await spawn.dispatch({ ...exec, name: "different", token: Symbol("nested") }, async () => spawn.rawCreated({ agent: nested, source: "startup" }));
+    spawn.rawCreated({ agent: fork, source: "startup" });
+    spawn.rawCreated({ agent: child, source: "startup" });
+  });
+  const chosen = { provider: "explicit", model: "selected", reasoningEffort: "high" };
+  const next = () => Promise.resolve(chosen);
+  assert.equal(await route({ agent: child, turn: 1, step: 1 }, next), chosen);
+  assert.equal((await route({ agent: nested, turn: 1, step: 1 }, next)).model, "cheap-model");
+  assert.equal((await route({ agent: fork, turn: 1, step: 1 }, next)).model, "cheap-model");
 });
 
 test("队列：没有待判记录的子代理原样继承（workflow / agent team 自起的）", async () => {
