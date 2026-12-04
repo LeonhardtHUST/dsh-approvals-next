@@ -1,0 +1,183 @@
+{
+  "synthetic": true,
+  "request": {
+    "schemaVersion": "review.v2",
+    "identity": {
+      "hostInstance": "synthetic:hostInstance",
+      "root": "synthetic:root",
+      "session": "synthetic:session",
+      "actor": "synthetic:actor",
+      "toolCallId": "synthetic:toolCallId",
+      "tool": "synthetic:tool",
+      "schemaVersion": "synthetic:schemaVersion",
+      "rawArgumentsDigest": "synthetic:rawArgumentsDigest",
+      "cwdRef": "synthetic:cwdRef",
+      "receiptNonce": "synthetic:receiptNonce",
+      "attemptGeneration": 0
+    },
+    "authority": {
+      "principal": "synthetic:user",
+      "userEventRefs": [
+        "synthetic:event"
+      ],
+      "watermark": "w1",
+      "rootGoalRef": "goal1",
+      "constraintRefs": [
+        "limit1"
+      ],
+      "delegationEdges": [],
+      "authorizationRefs": [],
+      "revocationRefs": [],
+      "scope": {
+        "refs": [
+          "scope1"
+        ]
+      },
+      "authorityEpoch": "a1",
+      "coverage": {
+        "status": "partial",
+        "covered": [
+          "synthetic-fact"
+        ],
+        "missing": [
+          "dynamic-dependency"
+        ]
+      },
+      "provenance": {
+        "origin": "verified",
+        "content": "unknown",
+        "scope": "unverified"
+      }
+    },
+    "action": {
+      "rawArgumentsRef": "args1",
+      "rawArgumentsDigest": "synthetic:rawArgumentsDigest",
+      "entryRef": "entry1",
+      "argumentRefs": [],
+      "redirectRefs": [],
+      "pipelineRefs": [],
+      "dependencyRefs": [],
+      "parserVersion": "synthetic:1",
+      "unknown": [
+        "dynamic-dependency"
+      ]
+    },
+    "transcript": {
+      "projectionVersion": "projection:1",
+      "watermark": "w1",
+      "messages": [
+        {
+          "id": "m1",
+          "role": "user",
+          "sourceRef": "event1",
+          "order": 0,
+          "toolGroupRef": "none",
+          "authorizationAnchorRefs": [
+            "event1"
+          ],
+          "summarySourceRefs": []
+        }
+      ],
+      "selected": [
+        "m1"
+      ],
+      "omitted": [],
+      "truncated": [],
+      "coverage": {
+        "status": "partial",
+        "covered": [
+          "synthetic-fact"
+        ],
+        "missing": [
+          "dynamic-dependency"
+        ]
+      }
+    },
+    "evidence": [
+      {
+        "id": "e1",
+        "claimKind": "text_presence",
+        "subject": "fixture",
+        "producer": "synthetic",
+        "sourceRef": "fixture1",
+        "observedAt": "synthetic:t0",
+        "version": "v1",
+        "availability": "available",
+        "completeness": "partial",
+        "sensitivity": "public",
+        "bindingLevel": "unbound",
+        "coverage": {
+          "status": "partial",
+          "covered": [
+            "synthetic-fact"
+          ],
+          "missing": [
+            "dynamic-dependency"
+          ]
+        },
+        "provenance": {
+          "origin": "verified",
+          "content": "unknown",
+          "scope": "unverified"
+        }
+      }
+    ],
+    "capabilities": {
+      "hostState": "unknown",
+      "evidenceQueryKinds": [
+        "inspect_path"
+      ],
+      "outputProtocols": [
+        "review-step-v1"
+      ]
+    },
+    "budget": {
+      "reviewDeadline": 30000,
+      "maxMessages": 10,
+      "configuredTokens": 4000,
+      "modelTokens": 8000,
+      "outputReserve": 500,
+      "protocolOverhead": 100,
+      "usedTokens": 100,
+      "serializedBytes": 1000,
+      "maxBytes": 262144,
+      "maxRounds": 2,
+      "maxQueriesPerRound": 3,
+      "maxAttempts": 3,
+      "tokenMethod": "conservative_estimate"
+    }
+  },
+  "steps": [
+    {
+      "schemaVersion": "review-step-v1",
+      "kind": "recommend",
+      "verdict": "permit",
+      "reasonCodes": [
+        "synthetic_only"
+      ],
+      "evidenceRefs": [
+        "e1"
+      ]
+    },
+    {
+      "schemaVersion": "review-step-v1",
+      "kind": "abstain",
+      "missing": [
+        "scope"
+      ],
+      "reasonCodes": [
+        "authorization_missing"
+      ]
+    },
+    {
+      "schemaVersion": "review-step-v1",
+      "kind": "request_evidence",
+      "queries": [
+        {
+          "kind": "inspect_path",
+          "subjectRef": "entry1"
+        }
+      ]
+    }
+  ]
+}
