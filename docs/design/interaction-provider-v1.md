@@ -30,11 +30,21 @@
 
 `validateOwnerListSnapshot(exchanges, request, description)` 接收适配器提供的 `{request,page}` 轨迹：每页实际请求的 scope 与 cursor 必须等于调用范围及上一页的 nextCursor；不从响应反填缺失请求。它仍只比较传入数据，不能证明网络轨迹的真实性或未被替换。NT register 的 canSubscribe 实际由 `typeof owner.subscribe === 'function'` 推导，覆盖原始 describe 中的同名值；本无 IO 模块无法检查 owner 方法，缺少此派生字段时保持未知，即便出现 subscribeCursor 也不宣布可订阅。
 
-这些是声明校验，不是双仓已运行或接线证据，也不证明真实快照原子性、跨调用新旧 epoch、授权覆盖或可信来源；上述仍需可信 adapter 和独立审查。未实现 get/subscribe/getReceipt。依据计划 §19.4 未知主版本拒绝，未声明能力不可消费；producer/consumer 启用和两仓摘要比对后续另行验证，无生产接线。新增 synthetic 分页 golden、关联/能力/水位/缺页负例。此前两个已提交契约的行为不变。
+这些是声明校验，不是双仓已运行或接线证据，也不证明真实快照原子性、跨调用新旧 epoch、授权覆盖或可信来源；上述仍需可信 adapter 和独立审查。后续 Task-5 补这些方法的数据边界，见下节。依据计划 §19.4 未知主版本拒绝，未声明能力不可消费；producer/consumer 启用和两仓摘要比对后续另行验证，无生产接线。新增 synthetic 分页 golden、关联/能力/水位/缺页负例。此前两个已提交契约的行为不变。
+
+## Task-5：get / owner subscribe / 历史确认回执（纯数据）
+
+`validateGetRequest/Result` 使用 NT forward 的 scope/key/hostEpoch/providerEpoch 与可选 operationId。描述中的运行 owner/epoch 必须精确匹配；pending/terminal 或 owner 状态对应实际 item，unknown/expired/unauthorized 不能夹带 item 或 receipt。item 经过已有 owner/session/epoch 校验且必须为请求完整 key。仅返回 receipt 时必须显式提供同 operationId，且只能使用通用 `terminal` 或与 receipt 明确 `decision` 一致的决定状态；执行 `succeeded` 或未知状态不属于此读面。读回 receipt 的 action/expectedRevision 来自历史声明，不证明客户端先前发起过该决定。canGet:false 显式降级，缺失仍未知。
+
+`validateSubscribeRequest/Batch` 针对 NT **owner** delta（events/watermark/serverTime/cursor），不是 registry 聚合投影。cursor 可为 opaque 字符串或数值水位；适配器另外传入 previous={scope,cursor,watermark,items,hostInstanceId,providerInstanceId,hostEpoch,providerEpoch}。本函数检查实际请求 cursor 与 checkpoint 一致、来源和 scope/epoch 不漂移，从 previous.watermark 开始 seq 连续，最终 watermark 严格等于末事件 seq（空批不得推进），upsert 必须 pending，terminal 必须非 pending。同 key revision 不下降、同版本状态不改变；同一 attempt 的终态不得被改写或复活为 pending，执行结果另记；同时比对 checkpoint 与本批内先前版本。仍不验证 checkpoint/轨迹真实性，也不推断动态授权。canSubscribe:false 返回不可用；缺字段不宣称已具能力。
+
+`validateGetReceiptRequest/Result` 是 **DE 拟定 v1 扩展**，NT 当前 registry 没有 getReceipt，不能宣称双仓支持。请求显式 protocolVersion=1、scope、interactionKey、originalEpoch={hostEpoch,providerEpoch}、operationId、binding={expectedRevision,action,payloadDigest}；成功结果为 {protocolVersion:1,ok:true,receipt,binding}。摘要格式为 `sha256:` 加 64 位小写十六进制。回查不携带或回显原始正文；原提交仍保留全文。校验历史 epoch、操作和绑定摘要相等，不以当前 epoch 替换历史值。可信 adapter 和账本须约定摘要生成方式并计算，不能把声明一致性当作持久幂等证明。错误沿用 {ok:false,code} 明确失败，不携带历史正文；未知主版本拒绝。其他读取错误仅接受封闭的现有/计划错误词汇。
+
+当前认证主体、范围和查阅权限必须由可信适配器在外部获取并复验，**不属于历史 wire，不能用历史 actor/epoch 恢复当前权限**。本模块不接收客户端 actor/grant/可信上下文声明，不实现认证，也不证明调用者有查阅权限。所有回查均不触发批准、反馈重发、waiter 或授权恢复；没有任何 IO/Host 接口。纯 synthetic 测试只证明传入数据及反例的边界，不证明送达、持久化或可执行授权。未实现任何线上读取入口。
 
 ## 明确暂缺 / blocked
 
-get/subscribe/getReceipt、真实 describe/list 适配、认证及授权范围校验、operation 载荷摘要幂等账本、CAS/竞争、时限、执行 validator、持久决定/反馈 outbox、投递门、waiter/grant、崩溃恢复均未实现。持久失败不唤醒、非空反馈 pending_delivery→确定入队→复验→claimable 的顺序仅为后续约束；本次保真 round-trip 不等于消息送达证据。重启历史回执不可核验，旧 epoch 不复活授权。不可标记 MP02 整体通过或生产启用。
+真实 describe/list/get/subscribe/getReceipt 适配、认证及授权范围校验、operation 载荷摘要幂等账本、CAS/竞争、时限、执行 validator、持久决定/反馈 outbox、投递门、waiter/grant、崩溃恢复均未实现。持久失败不唤醒、非空反馈 pending_delivery→确定入队→复验→claimable 的顺序仅为后续约束；本次保真 round-trip 不等于消息送达证据。重启历史回执不可核验，旧 epoch 不复活授权。不可标记 MP02 整体通过或生产启用。
 
 ### 持久账本边界（待定稿，未实现）
 

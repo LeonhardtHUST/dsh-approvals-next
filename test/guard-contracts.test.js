@@ -303,3 +303,60 @@ test('Provider snapshot rejects exchanged pages from a different cursor or scope
     providerRejects(()=>validateOwnerListSnapshot(trace,request,description),'invalid_snapshot');
   }
 });
+
+
+const {validateGetRequest,validateGetResult,validateSubscribeRequest,validateSubscribeBatch,validateGetReceiptRequest,validateGetReceiptResult}=await import('../lib/guard/contracts/provider-v1.js');
+const reads=()=>structuredClone(provider.reads);
+test('Provider get/delta/history synthetic golden validates data only',()=>{
+  const r=reads(), d=provider.ownerDescription;
+  assert.equal(validateGetRequest(r.getRequest),r.getRequest);
+  assert.equal(validateGetResult(r.getResult,r.getRequest,d),r.getResult);
+  assert.equal(validateSubscribeRequest(r.subscribeRequest),r.subscribeRequest);
+  assert.equal(validateSubscribeBatch(r.batch,r.subscribeRequest,d,r.previous),r.batch);
+  assert.equal(validateGetReceiptRequest(r.historyRequest),r.historyRequest);
+  assert.equal(validateGetReceiptResult(r.historyResult,r.historyRequest),r.historyResult);
+  for(const status of ['unknown','expired','unauthorized']) assert.equal(validateGetResult({status},r.getRequest,d).status,status);
+  for(const code of ['unauthorized','owner_unavailable','resync_required'])
+    assert.equal(validateSubscribeBatch({ok:false,code},r.subscribeRequest,d,r.previous).code,code);
+});
+test('Provider get rejects wrong key/run epoch, inconsistent pending and fabricated receipts',()=>{
+  for(const mutate of [r=>r.getResult.item.interactionKey.attemptId='other',r=>r.getResult.item.sessionId='other',
+    r=>r.getRequest.hostEpoch='old',r=>r.getResult.item.providerEpoch='old',r=>r.getResult.status='terminal',
+    r=>r.getResult.receipt=provider.receipt,r=>r.getResult.status='unknown']) {
+    const r=reads();mutate(r);assert.throws(()=>validateGetResult(r.getResult,r.getRequest,provider.ownerDescription));
+  }
+  const r=reads();
+  const result={status:'answered',receipt:provider.receipt};
+  const request={...r.getRequest,operationId:'operation-1'};
+  assert.equal(validateGetResult(result,request,provider.ownerDescription),result);
+  const {decision: _, ...receipt}=provider.receipt;
+  const terminal={status:'terminal',receipt};
+  assert.equal(validateGetResult(terminal,request,provider.ownerDescription),terminal);
+  for (const status of ['succeeded','toString','approved_once','answered'])
+    assert.throws(()=>validateGetResult({status,receipt},request,provider.ownerDescription));
+  providerRejects(()=>validateGetRequest({...r.getRequest,actor:'client'}));
+});
+test('Provider delta rejects gaps, regression, scope/epoch drift and terminal resurrection',()=>{
+  for(const mutate of [r=>r.batch.events[0].seq++,r=>r.batch.watermark=12,r=>r.batch.events[0].type='upsert',
+    r=>r.batch.events[0].item.revision=2,r=>r.batch.events[0].item.sessionId='other',
+    r=>r.previous.providerEpoch='old',r=>r.previous.providerInstanceId='other',r=>r.subscribeRequest.cursor=9,r=>r.batch.events[0].item.hostEpoch='old',
+    r=>{r.previous.items[0].status='answered';r.batch.events[0].type='upsert';r.batch.events[0].item.status='pending';},
+    r=>{r.previous.items[0].status='rejected';r.batch.events[0].item.revision=3;},
+    r=>{r.previous.items[0].status='rejected';r.batch.events[0].item.status='approved_once';}]) {
+    const r=reads();mutate(r);assert.throws(()=>validateSubscribeBatch(r.batch,r.subscribeRequest,provider.ownerDescription,r.previous));
+  }
+  const r=reads(); r.batch.events=[];r.batch.watermark=12;
+  assert.equal(validateSubscribeBatch(r.batch,r.subscribeRequest,provider.ownerDescription,r.previous),r.batch);
+});
+test('Provider historical receipt binds original epochs operation and payload without current authority fields',()=>{
+  for(const mutate of [r=>r.historyRequest.originalEpoch.hostEpoch='other',r=>r.historyRequest.operationId='other',
+    r=>r.historyResult.binding.payloadDigest='sha256:'+'b'.repeat(64),r=>r.historyRequest.binding.payloadDigest='invalid',
+    r=>r.historyResult.binding.data={feedback:'not part of a receipt'},r=>r.historyResult.receipt.interactionKey.requestId='other',
+    r=>r.historyResult.protocolVersion=2,r=>r.historyRequest.protocolVersion=2,
+    r=>r.historyRequest.actor='client',r=>r.historyResult.grant=true]) {
+    const r=reads();mutate(r);assert.throws(()=>validateGetReceiptResult(r.historyResult,r.historyRequest));
+  }
+  const r=reads(); const before=JSON.stringify(r);
+  validateGetReceiptResult(r.historyResult,r.historyRequest);validateGetReceiptResult(r.historyResult,r.historyRequest);
+  assert.equal(JSON.stringify(r),before); // no claim, waiter, replay delivery, or mutation
+});
