@@ -25,6 +25,15 @@
 
 [联合契约比较器](../../lib/guard/contracts/interaction-link-v1.js) 和[合成用例](../../test/interaction-link-contract.test.js) 验证 owner 记录内的完整 CallIdentity 与 bindingRef、Review 中的同一调用与 authority epoch、请求的完整交互 key/原 epochs/scope/revision，以及与适配器提供的当前 owner 描述和绑定的比较。session scope 此切片只支持原调用会话；主会话代看子票仍由独立可信 scope 映射处理，不能把值改写成同一会话。`metadata_match` 只比较可信方传入的声明，不签发 grant；模型建议和回执不补任何缺失字段。此函数只处理执行关联，不限制独立问卷、拒绝或退回；也不证明 owner 是否仍活跃、当前权限、反馈已送达、票据未过期及一次能力未消费。审查截止、票据有效期和提交绑定有效期分别由相应阶段检查，合成比较只检查最后者。
 
+## 同一尝试的阶段转换
+
+[阶段表](../../lib/guard/contracts/consent-phase-v1.js) 仅规定**执行资格的描述**，不记录决定或执行结果，不签发一次授权，不检查时钟、不执行 IO。`null` 表示已知事件在当前阶段不适用，不等于成功或有效权限。事件只可由可信运行时基于事实产生，UI 或模型词汇不直接映射为事件。
+
+- `awaiting_decision`：确认决定和 outbox 已共同持久化后，非空反馈进入 `pending_delivery`，无反馈进入 `pending_validation`。明确确认未写入时留在原状态、不唤醒；只能在原票仍有效且同一操作经 owner 核查的前提下重试。提交状态不可核实时关闭本次执行资格、回查原回执，不能自动重放。拒绝、退回与取消不进入执行阶段，其反馈走独立投递状态。
+- `pending_delivery`：只在确认整条反馈已进入该 Agent 的消息通道后才到 `pending_validation`；失败或未知都关闭执行资格。交付核查仍可更新持久反馈状态，但不能重开资格。不借回执、单纯唤醒或历史结果跳过投递。
+- `pending_validation`：在原授权、政策、调用和对象都复验成功后才可描述为 `claimable`。查回历史回执不会触发验证。`host_consumption_recorded` 仅描述真实执行入口已经原子消费能力，并非执行成功；只允许从 claimable 进入 consumed。已经消费的记录永不恢复；实际工具结果独立记录。
+- 调用取消、票据或绑定过期、authority/policy 变化、来源换代或宿主重启均关闭未消费资格。审查超时不直接映射为票据事件；若可信 validator 允许转人工，须单独建立确认期限。不得用一个阶段的时钟延长另一个阶段。超时和竞争的次序仍由 owner CAS 与实际执行入口保证，纯表不提供此保证。
+
 ## 未覆盖
 
 宿主句柄生命周期、零副作用准备、已使用记录、取消与实际入口的原子消费在后续 MP10/MP14；纯比较没有可重放许可。重启后不恢复旧 waiter、一次 grant 或执行对象，历史记录只供审计。已批准、执行许可、真实结果分列。脚本、动态导入、远端后端与后台任务的原子覆盖尚未实测。使用 [synthetic golden](../../test/fixtures/contracts/execution-binding-v1.json) 和 [契约测试](../../test/guard-contracts.test.js)；不据此宣称 MP02 全量或 G1 完成。
