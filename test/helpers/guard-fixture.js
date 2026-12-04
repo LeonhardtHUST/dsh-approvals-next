@@ -13,6 +13,7 @@ export async function createGuardFixture(options = {}) {
   const hooks = new Map();
   const records = [];
   let modelCalls = 0;
+  let nextCall = 0;
   let fallbackCalls = 0;
   let sideEffects = 0;
   let monotonicGuard;
@@ -65,7 +66,7 @@ export async function createGuardFixture(options = {}) {
     ...(notifyConfirmRequired === undefined ? {} : { notifyConfirmRequired }),
   });
   const run = async (name, args) => {
-    const exec = { token: Symbol("fixture-execution"), name, arguments: args, callId: `fixture-${records.length}`, agent, signal: options.runSignal ?? new AbortController().signal };
+    const exec = { token: Symbol("fixture-execution"), name, arguments: args, callId: `fixture-${nextCall++}`, agent, signal: options.runSignal ?? new AbortController().signal };
     const decision = await hooks.get("tools/pre-execute")(exec, async () => { sideEffects += 1; if (name === "write") await writeFile(join(root, "allowed.txt"), "fixture-only"); return { kind: "allow" }; });
     return { decision, exec };
   };

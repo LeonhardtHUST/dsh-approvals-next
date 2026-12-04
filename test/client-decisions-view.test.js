@@ -2520,6 +2520,44 @@ test("审批读取失败不当作空队列，写入失败不会假装已处理",
   assert.doesNotMatch(view.text, /未能确认操作结果|B-only fixture/);
 });
 
+test("面板刷新保留完整反馈，退回修改按原文提交", async () => {
+  let pending = [approvalB];
+  const draft = "  中文，带空白和引号\n\n\"fixture\"  ";
+  const view = await renderDecisions({ sessionId: "session-B", consentFetch: (_url, init) => {
+    if (init?.method === "POST") {
+      assert.deepEqual(JSON.parse(init.body), { id: approvalB.id, action: "return", feedback: draft });
+      pending = [];
+      return consentResponse({ ok: true, id: approvalB.id, action: "return" });
+    }
+    return consentResponse({ pending, actions: ["approve", "reject", "always", "return"] });
+  } });
+  const field = () => findNodes(view.tree, "textarea")[0];
+  field().props.onChange({ currentTarget: { value: draft } });
+  await view.renderAndSettle();
+  view.startManualConsentRefresh();
+  await new Promise((resolve) => setImmediate(resolve));
+  await view.renderAndSettle();
+  assert.equal(field().props.value, draft);
+  await view.clickApproval("退回修改");
+  assert.equal(field(), undefined);
+});
+
+test("审批提交收到权限拒绝时立即清除卡片和同步时间", async () => {
+  let blocked = false;
+  const view = await renderDecisions({ sessionId: "session-B", consentFetch: (_url, init) => {
+    if (init?.method === "POST") {
+      blocked = true;
+      return consentResponse({ error: "forbidden" }, 403);
+    }
+    return blocked ? consentResponse({ error: "offline fixture" }, 503) : consentResponse({ pending: [approvalB] });
+  } });
+  assert.match(view.text, /B-only fixture/);
+  assert.match(view.text, /最近成功同步/);
+  await view.clickApproval("拒绝本次调用");
+  assert.doesNotMatch(view.text, /B-only fixture|最近成功同步/);
+  assert.match(view.text, /尚未成功同步/);
+});
+
 
 test("同会话的旧读取不会挡住操作后回读或恢复已处理卡片", async () => {
   let reads = 0;
