@@ -16,6 +16,13 @@
 
 比较检查 epoch、到期、完整调用身份与前后台、最低等级和必需覆盖、对象与引用漂移。差异分别报告 `stale_epoch`、`expired`、`binding_changed` 或 `binding_insufficient`。解码错误不是许可；不支持的宿主不能把较低等级补写成原子快照。显式安全的旧宿主回退由统一 validator 和宿主自身权限决定，不由该 codec 决定。
 
+## 三契约关联与兼容
+
+- Host 可信适配器生成 CallIdentity，并从相同调用投影 [Review request](review-v2-contracts.md) 和 PreparedExecution。`rawArgumentsDigest` 与 `cwdRef` 仅用于比较；审查模型的回复不能创建或更新身份、epoch 或 binding。每张执行审批 ticket 只保存指向一个尝试的可信引用；同一尝试可以先后关联不同 owner、阶段的票据。同参重试也必须生成新 attempt，不能按工具名或摘要反查来补旧票据。
+- [Provider](interaction-provider-v1.md) 中的 scope 是选取范围而非认证证明。可信适配器提供当前身份及授权版本，owner 用完整 interactionKey、原 epochs、revision 和 operationId 寻址，再从 owner 记录取 CallIdentity/绑定。任何客户端传来的 grant、actor 或仓库路径均不能替代该记录。问卷、拒绝、退回不要求伪造执行对象；会推进执行的决定在授权/政策未变、反馈已入队且绑定足够时，才交真实入口原子校验与消费。随后仍由 Host 作原生权限和沙箱判断。
+- 兼容按声明能力收窄：旧 DE＋旧 NT 维持基线；新 DE＋旧 NT 保留 DE 原会话入口；旧 DE＋新 NT 显示会话级降级；双新才具备已验证的同源浏览器切片。以上仅指隔离 Chromium 组件与本机 DSH 0.2.2-rc.5 HTTP 分发器夹具，不是生产界面、新 Provider 注册或原子执行。无可信 Host 快照只能标 `revalidated` 或 `unbound`；若插件放行依赖可变脚本/环境且无足够绑定或独立宿主约束，保留 `binding_insufficient`。
+- 迁移不回填历史 nonce、epoch、binding 或执行证据。回滚先停新 consumer 写入并处置在途票据，保留可查终态和已确认反馈记录，随后回退 owner 与运行时并轮换 epoch；保留原生入口及已审核适用的旧 standing 规则，不把旧拒绝/撤销变成批准。真实崩溃、迁移与回滚须依后续验收执行，本文不作为已运行证明。
+
 ## 未覆盖
 
 宿主句柄生命周期、零副作用准备、已使用记录、取消与实际入口的原子消费在后续 MP10/MP14；纯比较没有可重放许可。重启后不恢复旧 waiter、一次 grant 或执行对象，历史记录只供审计。已批准、执行许可、真实结果分列。脚本、动态导入、远端后端与后台任务的原子覆盖尚未实测。使用 [synthetic golden](../../test/fixtures/contracts/execution-binding-v1.json) 和 [契约测试](../../test/guard-contracts.test.js)；不据此宣称 MP02 全量或 G1 完成。
