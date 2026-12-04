@@ -759,6 +759,13 @@ async function renderDecisions({
       globalThis.fetch = fetchStub;
       try { return poll.fn(); } finally { globalThis.fetch = previousFetch; }
     },
+    startManualConsentRefresh() {
+      const button = buttons().find((node) => node.props["aria-label"] === "刷新审批列表");
+      assert.ok(button);
+      const previousFetch = globalThis.fetch;
+      globalThis.fetch = fetchStub;
+      try { button.props.onClick(); } finally { globalThis.fetch = previousFetch; }
+    },
     expireConsentDeadline() {
       const deadline = [...deadlines].find(([, { delay }]) => delay === 10000);
       assert.ok(deadline, "应登记审批请求时限");
@@ -1263,14 +1270,14 @@ test("顶部那一排「会话 / 总数 / 刷新」整排移除（DEC-036）", a
   //
   // 断言「整排不在」而不只是「按钮不在」：会话名与计数是 **span**，不是按钮，
   // 只数按钮的话它们悄悄回来测试照样全绿。判据同时盯三件事：
-  //   1. 一个 button 都不剩（这页没有任何需要点击的头部控件了）；
+  //   1. 仅保留审批卡新增的刷新按钮；
   //   2. 没有「会话 xxxx」这种会话名（短 id 形如 `sessio…3456789`）；
   //   3. 没有「共 N 条决策」这种计数。
   //
   // 时间列里本来就有 `2026-11-03 16:00:00` 这类文本，所以「没有数字」这种
   // 粗断言用不得——只针对被删的那两句模板。
   const view = await renderDecisions({ page: threeRows() });
-  assert.deepEqual(view.buttonTexts(), [], `这页不该剩任何按钮，实际：${view.buttonTexts().join(" / ")}`);
+  assert.deepEqual(view.buttonTexts(), ["↻ 刷新"]);
   assert.doesNotMatch(view.text, /sessio.*3456789/, "不该再显示会话名称或 ID");
   assert.equal(/条决策/.test(view.text), false, "不该再显示决策总数");
   // 但表格本身必须还在——证明是「少一排」，不是整页被删空。
@@ -2426,7 +2433,7 @@ test("审批标签没有跨会话角标，页内明确显示当前会话的空�
   assert.match(inlineStyle(panel).border, /--dsw-alias-state-warn-secondary/);
   assert.match(inlineStyle(findNodes(panel, "h2")[0]).background, /--dsw-alias-state-warn-tertiary/);
   const actions = ["拒绝本次调用", "本会话总是允许", "批准本次调用"];
-  assert.deepEqual(view.buttonTexts(), [...actions, ...actions]);
+  assert.deepEqual(view.buttonTexts().filter((text) => actions.includes(text)), [...actions, ...actions]);
   for (const key of ["width", "maxWidth", "marginInline"]) {
     assert.equal(inlineStyle(view.tree)[key], { width: "100%", maxWidth: "var(--dsh-chat-content-width, 860px)", marginInline: "auto" }[key]);
   }
@@ -2531,6 +2538,9 @@ test("同会话的旧读取不会挡住操作后回读或恢复已处理卡片",
     return consentResponse({ pending: reads === 1 ? [approvalB] : [] });
   } });
   const stale = view.startConsentPoll();
+  view.startManualConsentRefresh();
+  await view.renderAndSettle();
+  assert.match(view.text, /正在刷新审批列表/);
   await view.clickApproval("批准本次调用");
   assert.equal(staleSignal.aborted, true);
   assert.equal(reads, 3, "操作后立即独立回读，而不是等下一轮轮询");
@@ -2581,12 +2591,48 @@ test("审批提交超时不重放，回读前不允许再次操作", async () =>
   assert.equal(posts, 1);
   assert.equal(reads, 2);
   assert.match(view.text, /未能确认操作结果/);
-  assert.ok(findNodes(view.tree, "button").every((button) => button.props.disabled));
+  assert.ok(findNodes(view.tree, "button").filter((button) => button.props["aria-label"] !== "刷新审批列表").every((button) => button.props.disabled));
   finishReadback(consentResponse({ pending: [approvalB] }));
   await new Promise((resolve) => setImmediate(resolve));
   await view.renderAndSettle();
-  assert.ok(findNodes(view.tree, "button").every((button) => !button.props.disabled));
+  assert.ok(findNodes(view.tree, "button").filter((button) => button.props["aria-label"] !== "刷新审批列表").every((button) => !button.props.disabled));
   assert.equal(posts, 1);
+});
+
+test("手动刷新合并轮询并以提交的快照更新时间，失败保留列表和时间", async () => {
+  let reads = 0;
+  let finishRead;
+  const view = await renderDecisions({ sessionId: "session-B", consentFetch: () => {
+    reads += 1;
+    if (reads === 1) return consentResponse({ pending: [approvalB] });
+    return new Promise((resolve) => { finishRead = resolve; });
+  } });
+  const syncText = () => view.text.match(/最近成功同步 [^\s]+/)?.[0];
+  const originalTime = syncText();
+  assert.ok(originalTime);
+  const inFlight = view.startConsentPoll();
+  const refreshButton = () => findNodes(view.tree, "button").find((button) => button.props["aria-label"] === "刷新审批列表");
+  refreshButton().props.onClick();
+  await view.renderAndSettle();
+  assert.equal(refreshButton().props["aria-disabled"], true);
+  assert.match(view.text, /正在刷新审批列表/);
+  refreshButton().props.onClick();
+  assert.equal(reads, 2);
+  finishRead(consentResponse({ error: "offline" }, 503));
+  await inFlight;
+  await view.renderAndSettle();
+  assert.match(view.text, /刷新失败，请重试/);
+  assert.match(view.text, /B-only fixture/);
+  assert.equal(syncText(), originalTime);
+  assert.equal(refreshButton().props["aria-disabled"], false);
+  view.startManualConsentRefresh();
+  await view.renderAndSettle();
+  assert.match(view.text, /正在刷新审批列表/);
+  finishRead(consentResponse({ pending: [approvalB] }));
+  await new Promise((resolve) => setImmediate(resolve));
+  await view.renderAndSettle();
+  assert.match(view.text, /审批列表已更新/);
+  assert.equal(reads, 3);
 });
 
 // —— 审批卡里的模型意见（结构化 UI，不是原始输出）——
