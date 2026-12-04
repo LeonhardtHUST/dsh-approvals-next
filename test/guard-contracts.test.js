@@ -237,3 +237,69 @@ test('PreparedExecution never upgrades a weaker declaration or missing coverage'
   rejectedBinding(() => decodePreparedExecution(wire(contradictoryCwd)));
   rejectedBinding(() => compareBinding(prepared(), prepared(), { ...binding.requirements, requiredInputs: ['toString'] }), 'invalid_binding_requirements');
 });
+
+
+const {validateOwnerDescription,validateOwnerListRequest,validateOwnerListPage,validateOwnerListSnapshot} = await import('../lib/guard/contracts/provider-v1.js');
+const ownerRequest = () => ({scope:structuredClone(provider.request.scope)});
+const ownerGolden = () => ({description:structuredClone(provider.ownerDescription),pages:structuredClone(provider.ownerPages)});
+const listTrace = (pages, request = ownerRequest()) => pages.map((page, index) => ({
+  request: index === 0 ? request : {...request, cursor: 'page-2'}, page,
+}));
+test('Provider owner describe and paginated snapshot synthetic golden matches NT wire', () => {
+  const {description,pages}=ownerGolden(), request=ownerRequest();
+  assert.equal(validateOwnerDescription(description),description);
+  assert.equal(validateOwnerListPage(pages[0],request,description),pages[0]);
+  const snapshot=validateOwnerListSnapshot(listTrace(pages,request),request,description);
+  assert.equal(snapshot.complete,true); assert.equal(snapshot.watermark,12);
+  assert.deepEqual(snapshot.items[0].data,provider.request.data);
+  description.complete=false;
+  assert.equal(validateOwnerListSnapshot(listTrace(pages,request),request,description).complete,false);
+  description.complete=true; pages.forEach(p=>p.complete=false);
+  assert.equal(validateOwnerListSnapshot(listTrace(pages,request),request,description).complete,false);
+  const raw={...description}; delete raw.canGet; delete raw.canSubscribe; delete raw.feedbackChannels;
+  assert.equal(validateOwnerDescription(raw),raw); // raw describe has no adapter-derived capabilities
+});
+test('Provider owner description rejects unknown major and malformed capabilities without inventing grants', () => {
+  for (const protocolVersion of [0,2,'1',null])
+    providerRejects(()=>validateOwnerDescription({...provider.ownerDescription,protocolVersion}),'unsupported_version');
+  for (const patch of [{actions:['approve','approve']},{canGet:'yes'},{canSubscribe:1},{complete:null},{feedbackChannels:[{}]},{actor:'client'},{grant:true}])
+    assert.throws(()=>validateOwnerDescription({...provider.ownerDescription,...patch}));
+  // Other owner action names stay opaque to this reader, unlike DE resolve actions.
+  assert.equal(validateOwnerDescription({...provider.ownerDescription,actions:['other-owner-action']}).actions[0],'other-owner-action');
+  providerRejects(()=>validateOwnerListRequest({...ownerRequest(),actor:'client'}));
+});
+test('Provider owner page rejects cross owner/session/epoch and false completeness metadata', () => {
+  for (const mutate of [
+    p=>p.scope.sessionId='other', p=>p.items[0].sessionId='other',p=>delete p.items[0].sessionId,
+    p=>p.items[0].interactionKey.hostInstanceId='other',p=>p.items[0].interactionKey.providerInstanceId='other',
+    p=>p.items[0].hostEpoch='old',p=>p.items[0].providerEpoch='old',p=>p.items[0].revision=-1,
+    p=>p.items[0].status={},p=>p.watermark=-1,p=>p.complete='true',p=>p.serverTime=null,
+    p=>p.items.push(p.items[0]),p=>p.nextCursor='',p=>p.ok=false,
+  ]) {
+    const {description,pages}=ownerGolden(); mutate(pages[0]);
+    providerRejects(()=>validateOwnerListPage(pages[0],ownerRequest(),description),'invalid_snapshot');
+  }
+  const {description,pages}=ownerGolden(); description.canSubscribe=false;
+  providerRejects(()=>validateOwnerListPage(pages[0],ownerRequest(),description),'invalid_snapshot');
+});
+test('Provider snapshot requires one stable watermark and all pages, never partial success', () => {
+  for (const mutate of [ps=>ps.pop(), ps=>ps[1].watermark++,ps=>ps[1].complete=false,
+    ps=>ps[1].nextCursor='page-2',ps=>ps[1].items.push(ps[0].items[0]),ps=>delete ps[0].nextCursor]) {
+    const {description,pages}=ownerGolden(); mutate(pages);
+    providerRejects(()=>validateOwnerListSnapshot(listTrace(pages),ownerRequest(),description),'invalid_snapshot');
+  }
+  providerRejects(()=>validateOwnerListSnapshot(listTrace(provider.ownerPages),{...ownerRequest(),cursor:'page-2'},provider.ownerDescription),'invalid_snapshot');
+  const {description,pages}=ownerGolden();
+  delete pages[0].scope;
+  const global = {scope:{type:'global'}};
+  assert.equal(validateOwnerListSnapshot(listTrace(pages,global),global,description).complete,true);
+});
+test('Provider snapshot rejects exchanged pages from a different cursor or scope', () => {
+  const {description,pages}=ownerGolden(), request=ownerRequest();
+  for (const mutate of [trace=>{trace[1].request.cursor='wrong';}, trace=>{delete trace[1].request.cursor;},
+    trace=>{trace[1].request.scope={type:'global'};}, trace=>{trace[0]={page:trace[0].page};}]) {
+    const trace = listTrace(pages, request);
+    mutate(trace);
+    providerRejects(()=>validateOwnerListSnapshot(trace,request,description),'invalid_snapshot');
+  }
+});

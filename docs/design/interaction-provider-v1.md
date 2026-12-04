@@ -20,9 +20,21 @@
 
 附带 `item` 时必须为实际对象并自有有效终态 status 字符串（上述六类决定状态及 timed_out/expired）；缺失、假值、pending、对象或执行 succeeded 均不合格，仍校验身份、epochs、revision。同响应只要 receipt 或包装已声明 decision，item.status 必须与其一致，后续执行状态不得改写用户决定；未声明 decision 时仍要求有效终态。session scope 下若 item 带 sessionId，必须等于请求 scope.sessionId；不额外强制 item 存在 sessionId。item 是当前投影而非执行结果，不将 status 当作 grant。合成正反 fixture 明列 S1 的 reject + approved_once 与对象 decision 探针及六种动作/决定配对；回归同时覆盖无 decision 兼容、包装矛盾与缺失/伪造 item status。
 
+## Task-4：owner describe/list wire（未接线）
+
+新增 `validateOwnerDescription`、`validateOwnerListRequest`、`validateOwnerListPage`、`validateOwnerListSnapshot`。本轮只做这两个方法的纯数据验证，不处理 NT registry 聚合的 sources/watermark[] 投影，也不做网络、认证或授权推断。对照 NT provider-v1.mjs 的 register/ownerSnapshot/checkedItem。
+
+- describe 必含 protocolVersion=1、hostInstanceId/providerInstanceId、hostEpoch/providerEpoch、complete、actions；feedbackChannels 与 NT 派生 canGet/canSubscribe 可选。未知主版本报 unsupported_version；可选能力缺省保持未知，不推断为 true。actions 是该 owner 声明的非空字符串集合，不套用 DE resolve 动作词汇。能力不能授予权限。
+- list 请求只有 scope 与可选 cursor；进程内 signal 不属于 JSON wire。单页必含 items/complete/watermark/serverTime，可带 ok:true、scope、nextCursor、subscribeCursor。scope 若出现必须与请求相等；item 四元组的 owner、两个 epoch 必须与描述关联，session scope 必须实际具有相同 sessionId。item 业务数据原样保留，不以字段文本建立权限。
+- complete 是整个 owner 快照的覆盖声明，不是“此页已读完”。单页验证不能宣布全量读取成功。snapshot 验证要求从无 cursor 开始，按 nextCursor 串起所有页且在最后页结束；水位和 complete 全链一致，拒绝循环 cursor、重复 key、遗漏页、额外页，最多32页/1024项。serverTime 可逐页不同；有效 complete 取首个 page.complete 与 description.complete 的交集，不能把不完整 owner 升级。原始 describe 无 canSubscribe 时不推断订阅支持；显式 canSubscribe:false 却携带 subscribeCursor 拒绝。
+
+`validateOwnerListSnapshot(exchanges, request, description)` 接收适配器提供的 `{request,page}` 轨迹：每页实际请求的 scope 与 cursor 必须等于调用范围及上一页的 nextCursor；不从响应反填缺失请求。它仍只比较传入数据，不能证明网络轨迹的真实性或未被替换。NT register 的 canSubscribe 实际由 `typeof owner.subscribe === 'function'` 推导，覆盖原始 describe 中的同名值；本无 IO 模块无法检查 owner 方法，缺少此派生字段时保持未知，即便出现 subscribeCursor 也不宣布可订阅。
+
+这些是声明校验，不是双仓已运行或接线证据，也不证明真实快照原子性、跨调用新旧 epoch、授权覆盖或可信来源；上述仍需可信 adapter 和独立审查。未实现 get/subscribe/getReceipt。依据计划 §19.4 未知主版本拒绝，未声明能力不可消费；producer/consumer 启用和两仓摘要比对后续另行验证，无生产接线。新增 synthetic 分页 golden、关联/能力/水位/缺页负例。此前两个已提交契约的行为不变。
+
 ## 明确暂缺 / blocked
 
-describe/list/get/subscribe/getReceipt、认证及授权范围校验、operation 载荷摘要幂等账本、CAS/竞争、时限、执行 validator、持久决定/反馈 outbox、投递门、waiter/grant、崩溃恢复均未实现。持久失败不唤醒、非空反馈 pending_delivery→确定入队→复验→claimable 的顺序仅为后续约束；本次保真 round-trip 不等于消息送达证据。重启历史回执不可核验，旧 epoch 不复活授权。不可标记 MP02 整体通过或生产启用。
+get/subscribe/getReceipt、真实 describe/list 适配、认证及授权范围校验、operation 载荷摘要幂等账本、CAS/竞争、时限、执行 validator、持久决定/反馈 outbox、投递门、waiter/grant、崩溃恢复均未实现。持久失败不唤醒、非空反馈 pending_delivery→确定入队→复验→claimable 的顺序仅为后续约束；本次保真 round-trip 不等于消息送达证据。重启历史回执不可核验，旧 epoch 不复活授权。不可标记 MP02 整体通过或生产启用。
 
 ### 持久账本边界（待定稿，未实现）
 
