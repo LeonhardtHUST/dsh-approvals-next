@@ -36,6 +36,12 @@ serializedBytes 和 usedTokens 必须由可信序列化器对**完整模型请�
 
 reviewDeadline 不等于 consentExpiry 或 commitValidationDeadline。本切片不实现状态机、人工票据、持久恢复或实际 commit。另有 [GuardResult 停止映射](../../lib/guard/contracts/guard-result-v1.js) 与[合成向量](../../test/fixtures/contracts/guard-result-v1.json)：由可信代码分类已终结且不继续执行的原因，分别返回 deny 或 cancel 与限定的恢复提示。提示是给上层展示的枚举，不是自动重试、重发、批准或刷新动作；`timeout` 在此仅指已终结的当前执行尝试，不含可以转人工的审查阶段到期。回执或反馈不可核实只建议查状态，不建议重新执行。`ask`、`defer_to_host` 仍由统一 validator 单独决定，模型建议不直接参与该映射。无生产/在线模型/真实 Host 证据；未验证预算真实性、来源签名、scope 交集、binding 原子性和完整运行时门禁。不能作为 G1 放行依据。
 
+## MP06：有效投影预算首切片
+
+[试选器](../../lib/guard/context-v2/projection.js) 接受未来可信 adapter 提供的**已去重、已完成 compaction/replacement、已脱敏**的有效消息组；不解析宿主事件，也不接受来源文本自报 mandatory、敏感级别、角色或工具关联。每条导入消息计一个名额；工具请求与结果按同一调用标识两条计数、不可拆开，最终恢复源顺序。`sourceRole` 是来源标签，不是审查模型消息角色。尚不支持一个源消息内的批量工具调用，适配器不能拆造消息 ID 以换覆盖。
+
+先试完整核心，若数量或全包 token/bytes 超限则返回 `context_insufficient`，不裁掉约束后继续求许可。可选组按 adapter 优先级试入，返回 selected/omitted/truncated 引用及计量方式。每次试选要求可信 `measure` 对包含固定 core、证据、schema 及包装的完整候选请求计量；此模块仅消费计量声明，不发请求。完整宿主投影、来源链、代际和撤权仍属 MP06 后续，预算校验不等于这几项已接线。
+
 ## 定向证据
 
 [synthetic golden vectors](<../../test/fixtures/contracts/review-v2.json>) 只含虚构引用，覆盖请求 roundtrip 和三种输出。[定向 node:test](<../../test/guard-contracts.test.js>) 覆盖版本/未知键、三轴保留、关联/重复、预算交集、引用与能力限制、非 JSON 数据拒绝及失败分类。测试不执行攻击、生产 IO 或模型调用。实际门禁命令与结果由交付报告提供。
