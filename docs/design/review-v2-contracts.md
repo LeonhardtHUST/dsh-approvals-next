@@ -34,7 +34,7 @@ serializedBytes 和 usedTokens 必须由可信序列化器对**完整模型请�
 
 失败状态独立：context_insufficient、evidence_insufficient、binding_insufficient、known_danger、policy_denied、approval_unavailable、host_state_unavailable、timeout、cancelled、unavailable、invalid_output。保留原因，不把缺证统计为危险。schema 失败使用 INVALID_JSON/INVALID_SCHEMA；关联、重复、容量、引用和能力错误分别为 IDENTITY_MISMATCH/DUPLICATE_ID/CONTEXT_INSUFFICIENT/UNKNOWN_EVIDENCE/CAPABILITY_UNAVAILABLE。
 
-reviewDeadline 不等于 consentExpiry 或 commitValidationDeadline。本切片不实现状态机、人工票据、持久恢复、最终 GuardResult 映射、Provider v1、PreparedExecution/commit 或三契约兼容矩阵。无生产/在线模型/真实 Host 证据；未验证预算真实性、来源签名、scope 交集、binding 原子性和完整运行时门禁。不能作为 G1 放行依据。
+reviewDeadline 不等于 consentExpiry 或 commitValidationDeadline。本切片不实现状态机、人工票据、持久恢复或实际 commit。另有 [GuardResult 停止映射](../../lib/guard/contracts/guard-result-v1.js) 与[合成向量](../../test/fixtures/contracts/guard-result-v1.json)：由可信代码分类已终结且不继续执行的原因，分别返回 deny 或 cancel 与限定的恢复提示。提示是给上层展示的枚举，不是自动重试、重发、批准或刷新动作；`timeout` 在此仅指已终结的当前执行尝试，不含可以转人工的审查阶段到期。回执或反馈不可核实只建议查状态，不建议重新执行。`ask`、`defer_to_host` 仍由统一 validator 单独决定，模型建议不直接参与该映射。无生产/在线模型/真实 Host 证据；未验证预算真实性、来源签名、scope 交集、binding 原子性和完整运行时门禁。不能作为 G1 放行依据。
 
 ## 定向证据
 

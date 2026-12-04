@@ -1,0 +1,23 @@
+{
+  "decisionId": "fixture-decision-001",
+  "cases": [
+    ["context_insufficient", "deny", "supply_context"],
+    ["evidence_insufficient", "deny", "refresh_evidence"],
+    ["binding_insufficient", "deny", "use_supported_host"],
+    ["binding_changed", "deny", "request_fresh_review"],
+    ["known_danger", "deny", null],
+    ["policy_denied", "deny", null],
+    ["approval_unavailable", "deny", "use_interactive_host"],
+    ["host_state_unavailable", "deny", "restore_host_state"],
+    ["timeout", "deny", "request_fresh_review"],
+    ["cancelled", "cancel", null],
+    ["unavailable", "deny", "restore_host_state"],
+    ["invalid_output", "deny", "request_fresh_review"],
+    ["stale_epoch", "deny", "request_fresh_review"],
+    ["expired", "deny", "request_fresh_review"],
+    ["revision_conflict", "deny", "refresh_ticket"],
+    ["operation_conflict", "deny", "refresh_ticket"],
+    ["delivery_unverified", "deny", "check_delivery_status"],
+    ["receipt_unverified", "deny", "check_receipt_status"]
+  ]
+}
