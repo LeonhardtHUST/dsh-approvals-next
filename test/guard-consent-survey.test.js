@@ -163,6 +163,48 @@ test("declining the plugin card under ask does not fall through to native approv
   } finally { await fixture.cleanup(); }
 });
 
+const feedback = `  请保留换行、引号和代码。\n\n\`\`\`text\n"fixture"\n\`\`\`\n${"完整文本".repeat(700)}  `;
+
+for (const { selected, kind, reason } of [
+  { selected: undefined, kind: "deny", reason: "plugin-consent-returned-for-edit" },
+  { selected: [CONSENT_REJECT], kind: "deny", reason: "plugin-survey-rejected" },
+  { selected: [CONSENT_APPROVE], kind: "allow", reason: "plugin-survey-approved" },
+]) {
+  test(`queue the exact approval feedback for the caller before settling (${reason})`, async () => {
+    const messages = [];
+    const fixture = await createGuardFixture({ approval: "ask", injectNotice: (message) => {
+      assert.equal(fixture.sideEffects, 0);
+      messages.push(message);
+    }, userQuestions: async ({ questions }) => ({ answers: [{ id: questions[0].id, selected, custom: feedback }] }) });
+    try {
+      const { decision, exec } = await fixture.run("pwsh", destructive);
+      assert.equal(decision.kind, kind);
+      assert.equal(fixture.records[0].audit.reasonCode, reason);
+      assert.equal(messages.length, 1);
+      assert.equal(messages[0].role, "user");
+      assert.equal(messages[0].source.form, "notice");
+      const [prefix, ...body] = messages[0].content[0].text.split("\n");
+      assert.ok(prefix.includes(exec.callId));
+      assert.equal(body.join("\n"), feedback);
+      assert.equal(fixture.sideEffects, kind === "allow" ? 1 : 0);
+      if (reason === "plugin-consent-returned-for-edit") assert.match(decision.reason, /"next":"correct_request"/);
+      assert.ok(!JSON.stringify(fixture.records).includes("请保留换行"));
+    } finally { await fixture.cleanup(); }
+  });
+}
+
+test("approval with feedback fails closed if the caller's next-step inbox is unavailable", async () => {
+  const fixture = await createGuardFixture({ approval: "ask", userQuestions: async ({ questions }) => ({
+    answers: [{ id: questions[0].id, selected: [CONSENT_APPROVE], custom: feedback }],
+  }) });
+  try {
+    const { decision } = await fixture.run("pwsh", destructive);
+    assert.equal(decision.kind, "deny");
+    assert.equal(decision.info.reason, "plugin-consent-feedback-unavailable");
+    assert.equal(fixture.sideEffects, 0);
+  } finally { await fixture.cleanup(); }
+});
+
 test("a direct one-shot approval cannot authorize an unchanged retry", async () => {
   let asked = 0;
   const fixture = await createGuardFixture({ approval: "never", userQuestions: async ({ questions }) => ({
