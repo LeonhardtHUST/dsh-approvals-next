@@ -1,0 +1,20 @@
+{
+  "synthetic": true,
+  "ticketInteractionKey": { "hostInstanceId": "synthetic:hostInstance", "providerInstanceId": "fixture-de", "requestId": "fixture-request", "attemptId": "fixture-attempt" },
+  "ticketRevision": 3,
+  "cases": [
+    ["exact", "metadata_match"],
+    ["different ticket attempt", "identity_mismatch"],
+    ["different tool call", "identity_mismatch"],
+    ["different owner binding", "identity_mismatch"],
+    ["different ticket scope", "identity_mismatch"],
+    ["old ticket revision", "revision_conflict"],
+    ["old provider epoch", "stale_epoch"],
+    ["provider restarted", "stale_epoch"],
+    ["revoked authority", "stale_epoch"],
+    ["policy rotation", "stale_epoch"],
+    ["launch changed", "binding_changed"],
+    ["insufficient coverage", "binding_insufficient"],
+    ["past binding deadline", "expired"]
+  ]
+}
