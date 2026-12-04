@@ -2,6 +2,7 @@ import { validateResolveRequest, encodeResolveRequest, decodeResolveRequest, val
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { comparePreparedExecution, decodePreparedExecution } from '../lib/guard/contracts/execution-binding-v1.js';
 import { validateReviewRequest, validateReviewStep, validateReviewFailure, encodeReviewRequest, decodeReviewRequest, decodeReviewStep } from '../lib/guard/contracts/review-v2.js';
 const vectors = JSON.parse(readFileSync(new URL('./fixtures/contracts/review-v2.json', import.meta.url), 'utf8'));
 const fresh = () => structuredClone(vectors.request);
@@ -183,4 +184,56 @@ test('Provider same-operation receipt correlation fences all identity/version ax
     {ok:true,receipt:provider.receipt,item:{status:'pending',revision:4}},
     {...provider.receipt,grant:true}])
     providerRejects(() => validateResolveReceipt(result,provider.request),'invalid_receipt');
+});
+
+const binding = JSON.parse(readFileSync(new URL('./fixtures/contracts/execution-binding-v1.json', import.meta.url), 'utf8'));
+const prepared = () => structuredClone(binding.prepared);
+const wire = JSON.stringify;
+const compareBinding = (expected, observed, options = binding.requirements) => comparePreparedExecution(wire(expected), wire(observed), options);
+const rejectedBinding = (fn, code = 'invalid_binding') => assert.throws(fn, error => error.name === 'BindingContractError' && error.code === code);
+
+test('PreparedExecution is metadata only and accepts no private handle or authorization', () => {
+  const candidate = prepared();
+  assert.deepEqual(decodePreparedExecution(wire(candidate)), candidate);
+  assert.equal(compareBinding(candidate, prepared()), 'metadata_match');
+  rejectedBinding(() => decodePreparedExecution(wire({ ...candidate, grant: true })));
+  rejectedBinding(() => decodePreparedExecution(wire({ ...candidate, privateHandle: 'fixture' })));
+  rejectedBinding(() => decodePreparedExecution(wire({ ...candidate, schemaVersion: 'execution-binding.v0' })), 'unsupported_binding_version');
+  let coerced = false;
+  rejectedBinding(() => decodePreparedExecution({ toString() { coerced = true; return wire(candidate); } }));
+  assert.equal(coerced, false);
+});
+
+test('PreparedExecution rejects stale epochs, expiry and changes to the original attempt or launch', () => {
+  for (const key of ['hostEpoch', 'authorityEpoch', 'policyEpoch'])
+    assert.equal(compareBinding(prepared(), { ...prepared(), [key]: 'new-epoch' }), 'stale_epoch');
+  assert.equal(compareBinding(prepared(), prepared(), { ...binding.requirements, now: 500 }), 'expired');
+  for (const key of Object.keys(binding.prepared.identity)) {
+    const candidate = prepared();
+    candidate.identity[key] = key === 'attemptGeneration' ? 3 : 'changed';
+    if (key === 'cwdRef') candidate.coverage.cwd.ref = candidate.identity.cwdRef;
+    assert.equal(compareBinding(prepared(), candidate), 'binding_changed');
+  }
+  const mode = { ...prepared(), dispatchMode: 'background' };
+  assert.equal(compareBinding(prepared(), mode), 'binding_changed');
+  const drift = prepared(); drift.coverage.env.ref = 'changed-env-version';
+  assert.equal(compareBinding(prepared(), drift), 'binding_changed');
+  assert.equal(compareBinding(prepared(), { ...prepared(), bindingRef: 'another-object' }), 'binding_changed');
+});
+
+test('PreparedExecution never upgrades a weaker declaration or missing coverage', () => {
+  const legacy = { ...prepared(), bindingLevel: 'unbound', bindingRef: null };
+  assert.equal(compareBinding(legacy, legacy), 'binding_insufficient');
+  const revalidated = { ...prepared(), bindingLevel: 'revalidated' };
+  assert.equal(compareBinding(revalidated, revalidated), 'binding_insufficient');
+  assert.equal(compareBinding(revalidated, revalidated, { ...binding.requirements, minimumLevel: 'revalidated' }), 'metadata_match');
+  for (const required of ['dependencies', 'interpreter'])
+    assert.equal(compareBinding(prepared(), prepared(), { ...binding.requirements, requiredInputs: [required] }), 'binding_insufficient');
+  const unknownCwd = prepared(); unknownCwd.coverage.cwd = { state: 'unknown', ref: null };
+  assert.equal(compareBinding(unknownCwd, unknownCwd, { ...binding.requirements, requiredInputs: [] }), 'binding_insufficient');
+  const invalid = prepared(); invalid.coverage.env = { state: 'unknown', ref: 'unexpected-secret' };
+  rejectedBinding(() => decodePreparedExecution(wire(invalid)));
+  const contradictoryCwd = prepared(); contradictoryCwd.coverage.cwd.ref = 'other-cwd';
+  rejectedBinding(() => decodePreparedExecution(wire(contradictoryCwd)));
+  rejectedBinding(() => compareBinding(prepared(), prepared(), { ...binding.requirements, requiredInputs: ['toString'] }), 'invalid_binding_requirements');
 });

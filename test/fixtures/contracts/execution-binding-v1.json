@@ -1,0 +1,35 @@
+{
+  "prepared": {
+    "schemaVersion": "execution-binding.v1",
+    "identity": {
+      "hostInstance": "fixture-host",
+      "root": "fixture-root",
+      "session": "fixture-child",
+      "actor": "fixture-actor",
+      "toolCallId": "fixture-call",
+      "attemptGeneration": 2,
+      "tool": "fixture-tool",
+      "schemaVersion": "fixture-tool.v1",
+      "rawArgumentsDigest": "fixture-opaque-arguments",
+      "cwdRef": "fixture-opaque-cwd",
+      "receiptNonce": "fixture-nonce"
+    },
+    "hostEpoch": "fixture-host-2",
+    "authorityEpoch": "fixture-authority-3",
+    "policyEpoch": "fixture-policy-4",
+    "bindingRef": "fixture-opaque-binding",
+    "bindingLevel": "atomic_snapshot",
+    "dispatchMode": "foreground",
+    "expiresAt": 500,
+    "coverage": {
+      "backend": { "state": "covered", "ref": "fixture-backend-1" },
+      "cwd": { "state": "covered", "ref": "fixture-opaque-cwd" },
+      "interpreter": { "state": "not_applicable", "ref": null },
+      "entry": { "state": "not_applicable", "ref": null },
+      "env": { "state": "covered", "ref": "fixture-private-env-version" },
+      "dependencies": { "state": "unknown", "ref": null },
+      "launch": { "state": "covered", "ref": "fixture-launch-1" }
+    }
+  },
+  "requirements": { "now": 100, "minimumLevel": "atomic_snapshot", "requiredInputs": ["env"] }
+}
