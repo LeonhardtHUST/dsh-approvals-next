@@ -52,6 +52,7 @@ export function verifyPackageFiles(files, manifest) {
     "lib/guard/contracts/receipt-retention-v1.js",
     "lib/guard/context-v2/projection.js", "lib/guard/context-v2/authority-chain.js",
     "lib/guard/context-v2/projection-generation.js", "lib/guard/context-v2/review-assembly.js",
+    "lib/guard/context-v2/cache-identity-v2.js",
     "lib/guard/evidence-v2/pinned-range.js", "lib/guard/evidence-v2/prefetch-manifest.js",
     "lib/guard/evidence-v2/reference-policy.js", "lib/guard/evidence-v2/env-projection.js",
     "lib/guard/evidence-v2/budget.js", "lib/guard/evidence-v2/capability-availability.js",
