@@ -8,15 +8,17 @@
 
 **决定一：入口走 `sidebar.panellist`，面板走 `main`，两处同 id `decision-engine-approvals`。** 这是宿主 0.2.2-rc.5 目录给动态插件开放的两个槽位：`sidebar.panellist` 是全局面板图标列表（与「插件」「定时任务」并排），条目按 id 选择同 id 的 `main` 面板。注册放在 settings.section 之后，避免打乱既有测试与页面「首个注册组件」的约定。图标把待审数量画在同一个 SVG viewBox 内、不套额外 wrapper——侧边栏把图标当 glyph 排版，外层行内盒会把图标顶离基线。
 
-**决定二：列表跨会话，决定仍绑定原票据。** 新增 `/api/decision-engine/approvals`：GET 返回 `queue.listAll()` 的公开投影（不含 signature / execution / signal），POST 走 `decideFromInbox`。认证与 `/consent` 等价：必须是 `connection.admit` 认定的 owner 浏览器、`interactions=answer`，且 peer 与 `browserPeer` 相同。`decideFromInbox` 不接收 viewer 会话，但（a）grant 仍按票据原 `sessionId` / `signature` 落 allowlist；（b）子票仍拒绝 `always`；（c）子票结果仍只在原 execution 上一次性消费。跨会话改变的是**操作入口**，不是授权对象；诊断事件 `inbox-decision` 记录 ticket / action / 来源会话，跨会话操作可追溯。
+**决定二：列表跨会话，决定仍绑定原票据。** 新增 `/api/decision-engine/approvals`：GET 返回 `queue.listAll()` 的公开投影（不含 signature / execution / signal），POST 走 `decideFromInbox`。认证与 `/consent` 等价：必须是 `connection.admit` 认定的 owner 浏览器、`interactions=answer`，且 peer 与 `browserPeer` 相同。`decideFromInbox` 不接收 viewer 会话，但（a）grant 仍按票据原 `sessionId` / `signature` 落 allowlist；（b）子票仍拒绝 `always`；（c）子票结果仍只在原 execution 上一次性消费。跨会话改变的是**操作入口**，不是授权对象；诊断事件 `inbox-decision` 记录 ticket / action / 来源会话，跨会话操作可追溯。过期竞态：票据在授权写入期间过期时 `decide` 不记录决定、路由返回 410，并且只撤回**本次新建**的授权（既有长期授权不动）——避免把「太晚的点击」写成批准，也避免误删用户先前的授权。
 
 **决定三：source 化唤醒，让跨会话批准立即生效，同时不改本会话两步确认。** 已核验子会话本就等待 `queue.waitForDecision`；但非子票的 guard 阻塞在宿主问卷 `waitForPanelSurvey` 上，问卷答复才是继续条件。新增 `waitForInboxDecision` 与 `waitForPanelSurvey({ inboxDecisionWait })`：只有 `source=inbox` 的记录会唤醒等待者并中止原会话问卷，随后 guard 读回决定继续；`take` / `decideFromPanel`（source=session/take）不唤醒它，会话内「面板批准 → 问卷确认」的既有顺序与测试保持不变。否则全局面板批准会留下「票据已批准但调用仍卡在没人看的会话问卷」。
 
 **决定四：前端单一 store。** 侧边栏图标常驻、面板按需出现；两者订阅同一模块级 store，只有一个 4 秒轮询（与决策历史页一致），无订阅者时停表；0 条或队列关闭时不画角标。GET 失败保留旧列表并提示自动重试；POST 必须回包 `{ok,id,action}` 完全一致才从列表移除，否则提示「未能确认」并回读。`uiWorkspace` 用 `ctx.get()` 可选查找：旧宿主没有时只隐藏「打开会话」，不把整个 `apply` 卡在等待声明上。
 
-**证据**：[收件箱服务端契约](test/guard-approvals-inbox.test.js) 12 例（公开投影、grant 绑定原会话/原签名、一次性消费、子票 `always` 拒绝、浏览器 owner 认证矩阵、禁用队列、诊断来源、inbox 唤醒与会话决定不唤醒、问卷被 inbox 释放、跨会话批准/拒绝真实 guard 管线）；[客户端面板](test/client-approvals-panel.test.js) 11 例（同 id 注册、双语标签、角标、来源/子智能体展示、批准/拒绝 POST、子票无 `always`、打开根会话、空/禁用/错误态、轮询与刷新、英文无中文）。`vp run test` 1703/1703、`vp run verify:wiring`、`vp run verify:guard`（退出码 0）通过。另把 `CODE_FONT` / `codeTokens` / `modelAssessmentBlock` 抽到模块层供两个界面共用，纯函数、行为不变（决策历史与审批卡既有用例通过）。
+**证据**：[收件箱服务端契约](test/guard-approvals-inbox.test.js) 18 例（公开投影、grant 绑定原会话/原签名、一次性消费、子票 `always` 拒绝、浏览器 owner 认证矩阵、禁用队列、诊断来源、inbox 唤醒与会话决定不唤醒、问卷被 inbox 释放、跨会话批准/拒绝真实 guard 管线、grant 失败保留票据、授权写入期间过期 410 且不误删既有授权、并发决定 200/404、带 inbox 等待者时问卷正常回答）；[客户端面板](test/client-approvals-panel.test.js) 15 例（同 id 注册、双语标签、角标、来源/子智能体展示、批准/拒绝 POST、子票无 `always`、打开根会话、空/禁用/错误态、轮询与刷新、英文无中文、连点只发一次、动作失败保留票据并提示、回读成功后清除提示、POST 超时释放提交态、卸载停止轮询）。`vp run test` 1713/1713、`vp run verify:wiring`、`vp run verify:guard`（退出码 0）通过。另把 `CODE_FONT` / `codeTokens` / `modelAssessmentBlock` 抽到模块层供两个界面共用，纯函数、行为不变（决策历史与审批卡既有用例通过）。
 
-**边界**：未安装到现用 `web` profile（需用户授权），真实 Web 的侧边栏入口、角标与跨会话批准链路未验收；未推送、未发布、未升版本。若宿主版本没有 `sidebar.panellist` / `main` 槽位，注册会静默等待声明（`inject`），不影响既有会话标签页。
+**独立复核**：`agent-1`（`dsh-opencode-go/glm-5.4/high`，只读）两轮复核，结论均为 PASS-with-findings、无 P0/P1。第一轮 P2：授权写入期间过期仍记批准（已修：410 + 撤回本次新建授权）、失败提示不清除（已修：成功回读清除）、POST 无超时（已修：10 秒 abort）、旧 GET 回写已处理票据（已修：动作前后各取消在途读取）、测试覆盖大于断言（已补）。第二轮新增 P2：`always` 过期撤回误删既有授权（已修：只撤回新建授权）、POST 超时路径无用例（已补）、410 用例依赖真实计时（已改为注入时钟）。复核者最初提出「main 面板拿不到 `useSessions`、会话标题只显示 id」，经核对宿主 `scoped-slots.tsx` 的 `standardKit`/`standardProps` 与 `ui-session` 的 `provideRoot({ hooks: { sessions } })` 后撤回。
+
+**边界**：未安装到现用 `web` profile（需用户授权），真实 Web 的侧边栏入口、角标与跨会话批准链路未验收；未推送、未发布、未升版本。若宿主版本没有 `sidebar.panellist` / `main` 槽位，注册会静默等待声明（`inject`），不影响既有会话标签页。残留（窄，方向在意图内）：既有一次性授权遇到 `always` 且写入期间过期时，410 只撤回本次新建授权，既有条目已被 `add` 升级为长期授权。已知限制：同一会话已有另一张问卷占用 `activePanelSurveys` 时，新票据的 survey 走 `busy` 分支，从收件箱批准仍会写入授权，但原调用可能已按 `plugin-consent-required` 结束——这是既有路径，本次未改变。
 
 ## DEC-095 Bash 字面文档写入不因正文关键词走强制删除审批（2026-11-30）
 
