@@ -132,7 +132,7 @@ async function flush() {
  * 加载客户端 bundle，并保留插件生命周期（不像 applyClientForRender 那样立刻
  * dispose：dispose 会把 hostOpenSession 清空，正是「打开会话」用例要测的东西）。
  */
-async function loadClient({ lang = "zh", status = {}, pending = [], enabled = true } = {}) {
+async function loadClient({ lang = "zh", status = {}, pending = [], enabled = true, postFails = false } = {}) {
   const source = readFileSync(new URL("../lib/client.js", import.meta.url), "utf8");
   loadSeq += 1;
   const dataUrl = `data:text/javascript;base64,${Buffer.from(`${source}\n// approvals-panel-${loadSeq}\n`, "utf8").toString("base64")}`;
@@ -143,7 +143,7 @@ async function loadClient({ lang = "zh", status = {}, pending = [], enabled = tr
   const pollers = new Map();
   const deadlines = new Map();
   let timerSeq = 0;
-  const server = { pending: pending.map((item) => ({ ...item })), enabled };
+  const server = { pending: pending.map((item) => ({ ...item })), enabled, postFails, failGet: false };
 
   const originalFetch = globalThis.fetch;
   globalThis.fetch = async (url, init) => {
@@ -152,12 +152,14 @@ async function loadClient({ lang = "zh", status = {}, pending = [], enabled = tr
     requests.push({ url: text, method, body: init?.body });
     if (text.includes("/approvals")) {
       if (method === "POST") {
+        if (server.postFails) return { ok: false, status: 500, text: async () => JSON.stringify({ error: "fixture" }) };
         const body = JSON.parse(init.body);
         const index = server.pending.findIndex((item) => item.id === body.id);
         if (index < 0) return { ok: false, status: 404, text: async () => JSON.stringify({ error: "unknown request or action" }) };
         server.pending.splice(index, 1);
         return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true, id: body.id, action: body.action }) };
       }
+      if (server.failGet) return { ok: false, status: 500, text: async () => JSON.stringify({ error: "fixture" }) };
       return { ok: true, status: 200, text: async () => JSON.stringify({ enabled: server.enabled, pending: server.pending }) };
     }
     // apply 的 reconcile / 启动读取：返回最小 status。
@@ -423,7 +425,7 @@ test("组件卸载后停止轮询，不留下空转的定时器", async () => {
   client.unmount();
 });
 
-test("读取失败显示重试提示，动作失败显示未确认提示", async () => {
+test("读取失败显示重试提示", async () => {
   const client = await loadClient({ pending: [] });
   const { main } = registrationsOf(client);
   // 让下一次 GET 失败：直接替换 fetch 桩。
@@ -461,4 +463,47 @@ test("英文界面不残留中文（列表态与空态）", async () => {
   const emptyText = textOf(await mount(empty, emptyMain.component, { useSessions: englishSessions })).join("\n");
   assert.doesNotMatch(emptyText, CJK, `英文空态出现中文：${emptyText}`);
   empty.unmount();
+});
+
+test("连续点击批准只发出一次 POST", async () => {
+  const client = await loadClient({ pending: [ticket()] });
+  const { main } = registrationsOf(client);
+  const runtime = client.runtime;
+  const tree = await mount(client, main.component, { useSessions });
+  const approve = buttonsOf(tree).find((button) => buttonText(button) === "批准本次调用");
+  approve.props.onClick();
+  approve.props.onClick();
+  await flush();
+  assert.equal(client.requests.filter((request) => request.method === "POST").length, 1);
+  const after = runtime.render(main.component, { useSessions }).tree;
+  assert.doesNotMatch(textOf(after).join("\n"), /rm -rf build/);
+  client.unmount();
+});
+
+test("动作失败保留票据并提示未确认；回读成功后再清除提示", async () => {
+  const client = await loadClient({ pending: [ticket()], postFails: true });
+  const { main } = registrationsOf(client);
+  const runtime = client.runtime;
+  let tree = await mount(client, main.component, { useSessions });
+  // 让动作后的自动回读也失败：否则一次成功的回读会立刻清掉提示。
+  client.server.failGet = true;
+  const approve = buttonsOf(tree).find((button) => buttonText(button) === "批准本次调用");
+  approve.props.onClick();
+  await flush();
+  tree = runtime.render(main.component, { useSessions }).tree;
+  let text = textOf(tree).join("\n");
+  assert.match(text, /未能确认审批结果/, "未确认的动作必须提示用户");
+  assert.match(text, /rm -rf build/, "未确认时不能把票据从前端列表移除");
+  assert.equal(client.server.postFails, true);
+  assert.equal(client.requests.filter((request) => request.method === "POST").length, 1);
+
+  client.server.failGet = false;
+  client.server.postFails = false;
+  const refresh = buttonsOf(tree).find((button) => buttonText(button) === "刷新");
+  refresh.props.onClick();
+  await flush();
+  tree = runtime.render(main.component, { useSessions }).tree;
+  text = textOf(tree).join("\n");
+  assert.doesNotMatch(text, /未能确认审批结果/, "成功回读后旧提示不应继续留着");
+  client.unmount();
 });
