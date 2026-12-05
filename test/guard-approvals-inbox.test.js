@@ -252,12 +252,15 @@ test("a failed grant leaves the ticket pending and records no decision", async (
 });
 
 test("a ticket that expires while the grant is written returns 410 and withdraws the grant", async () => {
-  const queue = createConsentQueue({ ttlMs: 5 });
+  // 用可注入时钟推进过期，避免依赖真实计时抖动。
+  let clock = 1000;
+  const queue = createConsentQueue({ ttlMs: 10, now: () => clock });
   const ticket = ownTicket(queue, "session-slow-grant");
   const granted = [];
   const removed = [];
   const route = inbox(queue, {
-    async add() { await delay(20); const grant = { id: "grant-slow" }; granted.push(grant); return grant; },
+    async list() { return []; },
+    async add() { clock += 100; const grant = { id: "grant-slow" }; granted.push(grant); return grant; },
     async remove(id) { removed.push(id); },
   });
   const response = await route({ id: ticket.id, action: "approve" });
@@ -266,6 +269,22 @@ test("a ticket that expires while the grant is written returns 410 and withdraws
   assert.deepEqual(removed, ["grant-slow"], "the one-shot grant must not outlive the ticket");
   assert.equal(queue.decision(ticket.id), undefined, "an expired ticket is not recorded as approved");
   assert.deepEqual(queue.listAll(), []);
+});
+
+test("a late expiry never withdraws a grant that already existed", async () => {
+  let clock = 1000;
+  const queue = createConsentQueue({ ttlMs: 10, now: () => clock });
+  const ticket = ownTicket(queue, "session-existing-grant");
+  const existing = { id: "grant-existing" };
+  const removed = [];
+  const route = inbox(queue, {
+    async list() { return [existing]; },
+    async add() { clock += 100; return existing; },
+    async remove(id) { removed.push(id); },
+  });
+  const response = await route({ id: ticket.id, action: "always" });
+  assert.equal(response.status, 410);
+  assert.deepEqual(removed, [], "an older standing grant must survive a late expiry");
 });
 
 test("two decisions racing on one ticket: only the first is accepted", async () => {
