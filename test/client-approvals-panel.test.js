@@ -338,9 +338,9 @@ test("拒绝与总是允许走各自的 action；子智能体票据没有总是�
   let tree = await mount(client, main.component, { useSessions });
   const labels = buttonsOf(tree).map(buttonText);
   assert.ok(labels.includes("拒绝本次调用"));
-  assert.ok(labels.includes("本会话总是允许"));
+  assert.ok(labels.includes("来源会话总是允许"));
   // 子票只有一组动作（批准 / 拒绝），没有 always。
-  assert.equal(labels.filter((label) => label === "本会话总是允许").length, 1);
+  assert.equal(labels.filter((label) => label === "来源会话总是允许").length, 1);
   const reject = buttonsOf(tree).find((button) => buttonText(button) === "拒绝本次调用");
   reject.props.onClick();
   await flush();
@@ -348,7 +348,7 @@ test("拒绝与总是允许走各自的 action；子智能体票据没有总是�
   assert.deepEqual(JSON.parse(posts[0].body), { id: "ticket-1", action: "reject" });
   tree = runtime.render(main.component, { useSessions }).tree;
   const remaining = buttonsOf(tree).map(buttonText);
-  assert.equal(remaining.filter((label) => label === "本会话总是允许").length, 0, "剩下的子票不允许 always");
+  assert.equal(remaining.filter((label) => label === "来源会话总是允许").length, 0, "剩下的子票不允许 always");
   assert.equal(remaining.filter((label) => label === "批准本次调用").length, 1);
   client.unmount();
 });
