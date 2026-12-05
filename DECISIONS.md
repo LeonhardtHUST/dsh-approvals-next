@@ -2,6 +2,22 @@
 
 <!-- APPEND-ONLY LOG: 新条目插入到此行之后 -->
 
+## DEC-096 侧边栏全局审批面板：跨会话收件箱与 source=inbox 唤醒（2026-12-05）
+
+**背景**：会话内「审批」标签只列当前会话（含其子会话）的票据；`WEB-003` 之后连标签角标也只统计本会话。调用发生在别的会话或子智能体里、用户正在看插件页或另一个会话时，没有任何全局入口能看到「还有调用在等审批」。本次新增侧边栏入口与中央面板。
+
+**决定一：入口走 `sidebar.panellist`，面板走 `main`，两处同 id `decision-engine-approvals`。** 这是宿主 0.2.2-rc.5 目录给动态插件开放的两个槽位：`sidebar.panellist` 是全局面板图标列表（与「插件」「定时任务」并排），条目按 id 选择同 id 的 `main` 面板。注册放在 settings.section 之后，避免打乱既有测试与页面「首个注册组件」的约定。图标把待审数量画在同一个 SVG viewBox 内、不套额外 wrapper——侧边栏把图标当 glyph 排版，外层行内盒会把图标顶离基线。
+
+**决定二：列表跨会话，决定仍绑定原票据。** 新增 `/api/decision-engine/approvals`：GET 返回 `queue.listAll()` 的公开投影（不含 signature / execution / signal），POST 走 `decideFromInbox`。认证与 `/consent` 等价：必须是 `connection.admit` 认定的 owner 浏览器、`interactions=answer`，且 peer 与 `browserPeer` 相同。`decideFromInbox` 不接收 viewer 会话，但（a）grant 仍按票据原 `sessionId` / `signature` 落 allowlist；（b）子票仍拒绝 `always`；（c）子票结果仍只在原 execution 上一次性消费。跨会话改变的是**操作入口**，不是授权对象；诊断事件 `inbox-decision` 记录 ticket / action / 来源会话，跨会话操作可追溯。
+
+**决定三：source 化唤醒，让跨会话批准立即生效，同时不改本会话两步确认。** 已核验子会话本就等待 `queue.waitForDecision`；但非子票的 guard 阻塞在宿主问卷 `waitForPanelSurvey` 上，问卷答复才是继续条件。新增 `waitForInboxDecision` 与 `waitForPanelSurvey({ inboxDecisionWait })`：只有 `source=inbox` 的记录会唤醒等待者并中止原会话问卷，随后 guard 读回决定继续；`take` / `decideFromPanel`（source=session/take）不唤醒它，会话内「面板批准 → 问卷确认」的既有顺序与测试保持不变。否则全局面板批准会留下「票据已批准但调用仍卡在没人看的会话问卷」。
+
+**决定四：前端单一 store。** 侧边栏图标常驻、面板按需出现；两者订阅同一模块级 store，只有一个 4 秒轮询（与决策历史页一致），无订阅者时停表；0 条或队列关闭时不画角标。GET 失败保留旧列表并提示自动重试；POST 必须回包 `{ok,id,action}` 完全一致才从列表移除，否则提示「未能确认」并回读。`uiWorkspace` 用 `ctx.get()` 可选查找：旧宿主没有时只隐藏「打开会话」，不把整个 `apply` 卡在等待声明上。
+
+**证据**：[收件箱服务端契约](test/guard-approvals-inbox.test.js) 12 例（公开投影、grant 绑定原会话/原签名、一次性消费、子票 `always` 拒绝、浏览器 owner 认证矩阵、禁用队列、诊断来源、inbox 唤醒与会话决定不唤醒、问卷被 inbox 释放、跨会话批准/拒绝真实 guard 管线）；[客户端面板](test/client-approvals-panel.test.js) 11 例（同 id 注册、双语标签、角标、来源/子智能体展示、批准/拒绝 POST、子票无 `always`、打开根会话、空/禁用/错误态、轮询与刷新、英文无中文）。`vp run test` 1703/1703、`vp run verify:wiring`、`vp run verify:guard`（退出码 0）通过。另把 `CODE_FONT` / `codeTokens` / `modelAssessmentBlock` 抽到模块层供两个界面共用，纯函数、行为不变（决策历史与审批卡既有用例通过）。
+
+**边界**：未安装到现用 `web` profile（需用户授权），真实 Web 的侧边栏入口、角标与跨会话批准链路未验收；未推送、未发布、未升版本。若宿主版本没有 `sidebar.panellist` / `main` 槽位，注册会静默等待声明（`inject`），不影响既有会话标签页。
+
 ## DEC-095 Bash 字面文档写入不因正文关键词走强制删除审批（2026-11-30）
 
 **根因**：遇到 here-doc 时整段扫描会把文档中的命令示例判为实际操作。仅在 Bash 工具、单条 `cat`、单引号定界符、字面相对目标及第一个结束定界符之后无命令时排除文档正文；其他工具方言、解释器、展开、链和不完整语法不受此变更影响。
