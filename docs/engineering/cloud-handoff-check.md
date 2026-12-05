@@ -21,7 +21,16 @@ node scripts/verify-cloud-handoff.mjs \
 
 ## 2026-12-05 实测
 
-- 决策引擎（`dbcbcaf`）：`identical` 2、`diverged` 5、`missing` 0，退出码 0。差异项即此前记录的「保留本地同树审批边界」等冲突解决提交。
+- 决策引擎（`f44fe2d`）：`identical` 2、`diverged` 5、`missing` 0，退出码 0。`--explain` 给出每项的文件级差异：
+
+  | 云端 | 本地 | 文件级差异 | 可解释原因 |
+  | --- | --- | --- | --- |
+  | `3e3891f` | `0a94ec4` | 无单侧新增文件，2 个共有文件内容不同 | 同规模改写（54/56 行），冲突解决 |
+  | `6290332` | `e97285b` | 本地多 `test/guard-consent-survey.test.js`(+42) | 库代码一致，本地补问卷回归 |
+  | `5d6a3a9` | `cfa6403` | 本地多 `lib/guard/consent-panel.js`、`test/guard-consent-panel.test.js`；`consent-queue.js`(212 vs 100)、`listener.js`(198 vs 140) 规模更大 | 保留本地同树审批边界 |
+  | `32d2e9e` | `e4c525d` | 无单侧新增文件，`listener.js`(42 vs 29)、`test/guard-session-allowlist.test.js`(94 vs 54) 更大 | 保留本地规则匹配与签名修复 |
+  | `eb59caf` | `00b89cd` | 单个文档文件 | 文档措辞差异 |
+
 - 通知插件（`aeb3a6e`）：`identical` 4、`missing` 0，退出码 0——四个云端提交在本地逐字节等价。
 
 ## 边界

@@ -15,10 +15,10 @@ import { readFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
 
 const { values: flags } = parseArgs({
-  options: { manifest: { type: 'string' }, 'repo-key': { type: 'string' }, json: { type: 'boolean' }, help: { type: 'boolean' } },
+  options: { manifest: { type: 'string' }, 'repo-key': { type: 'string' }, json: { type: 'boolean' }, explain: { type: 'boolean' }, help: { type: 'boolean' } },
 });
 if (flags.help || !flags.manifest || !flags['repo-key']) {
-  process.stderr.write('Usage: node scripts/verify-cloud-handoff.mjs --manifest <CLOUD_COMMITS.json> --repo-key de|notifier [--json]\n');
+  process.stderr.write('Usage: node scripts/verify-cloud-handoff.mjs --manifest <CLOUD_COMMITS.json> --repo-key de|notifier [--json] [--explain]\n');
   process.exit(flags.help ? 0 : 2);
 }
 
@@ -65,7 +65,18 @@ for (const commit of entry.commits ?? []) {
     if (match) { state = 'identical'; localSha = match.sha; }
     else { state = 'diverged'; localSha = candidates[0].sha; reason = 'local patch differs (conflict resolution or preserved local fix)'; }
   }
-  rows.push({ cloudSha, subject, localSha, state, reason });
+  const row = { cloudSha, subject, localSha, state, reason };
+  // A divergence must be explainable: report which files each side touched.
+  if (flags.explain && state === 'diverged') {
+    const filesOf = (sha) => new Set((tryGit('show', '--pretty=format:', '--name-only', sha) ?? '').split('\n').filter(Boolean));
+    const cloudFiles = filesOf(cloudSha), localFiles = filesOf(localSha);
+    row.explain = {
+      cloudOnly: [...cloudFiles].filter(file => !localFiles.has(file)),
+      localOnly: [...localFiles].filter(file => !cloudFiles.has(file)),
+      shared: [...cloudFiles].filter(file => localFiles.has(file)),
+    };
+  }
+  rows.push(row);
 }
 
 const counts = rows.reduce((acc, row) => ({ ...acc, [row.state]: (acc[row.state] ?? 0) + 1 }), {});
@@ -78,6 +89,12 @@ if (flags.json) {
   for (const row of rows) {
     const mark = row.state === 'identical' ? '=' : row.state === 'diverged' ? '~' : '!';
     process.stdout.write(`  ${mark} ${row.cloudSha.slice(0, 7)} ${row.state.padEnd(18)} ${row.localSha ? row.localSha.slice(0, 7) : '-------'} ${row.subject}\n`);
+    if (row.explain) {
+      const { cloudOnly, localOnly, shared } = row.explain;
+      process.stdout.write(`      cloud-only: ${cloudOnly.length ? cloudOnly.join(', ') : '-'}\n`);
+      process.stdout.write(`      local-only: ${localOnly.length ? localOnly.join(', ') : '-'}\n`);
+      process.stdout.write(`      shared: ${shared.length} file(s)\n`);
+    }
   }
   process.stdout.write(`  totals: ${JSON.stringify(counts)}\n`);
 }
