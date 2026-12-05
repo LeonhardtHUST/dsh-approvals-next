@@ -86,7 +86,14 @@ function createReact() {
     pending = [];
     return { tree, effects, renderIndex };
   };
-  return { react, render, states };
+  /** Rendered effect cleanups; tests use this to prove unmount stops the poll. */
+  const cleanups = [];
+  const unmountComponents = () => {
+    while (cleanups.length) {
+      try { cleanups.pop()(); } catch { /* 组件已卸载 */ }
+    }
+  };
+  return { react, render, states, cleanups, unmountComponents };
 }
 
 function textOf(node, out = []) {
@@ -231,9 +238,16 @@ function registrationsOf(client) {
 async function mount(client, component, props) {
   const runtime = client.runtime;
   let rendered = runtime.render(component, props);
-  for (const effect of rendered.effects) effect();
+  for (const effect of rendered.effects) {
+    const cleanup = effect();
+    if (typeof cleanup === "function") runtime.cleanups.push(cleanup);
+  }
   await flush();
   rendered = runtime.render(component, props);
+  for (const effect of rendered.effects) {
+    const cleanup = effect();
+    if (typeof cleanup === "function") runtime.cleanups.push(cleanup);
+  }
   return rendered.tree;
 }
 
@@ -396,6 +410,16 @@ test("刷新按钮重新读取列表，轮询也会取数", async () => {
   refresh.props.onClick();
   await flush();
   assert.ok(reads() > before + 1);
+  client.unmount();
+});
+
+test("组件卸载后停止轮询，不留下空转的定时器", async () => {
+  const client = await loadClient({ pending: [ticket()] });
+  const { main } = registrationsOf(client);
+  await mount(client, main.component, { useSessions });
+  assert.ok(client.pollers.size > 0, "挂载后应启动轮询");
+  client.runtime.unmountComponents();
+  assert.equal(client.pollers.size, 0, "最后一个订阅者离开后应清掉轮询定时器");
   client.unmount();
 });
 
