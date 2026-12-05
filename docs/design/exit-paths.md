@@ -31,6 +31,10 @@
 - 注释里的 `finish()` 提及与 `finish` 定义本身不算出口；
 - 只做文本扫描，**不执行**被扫文件，不改变任何运行时判定。
 
+## 已接入验证流程
+
+`package.json` 新增 `verify:exits`，并把 `node scripts/verify-exit-paths.mjs` 追加到 `verify` 末尾：`vp run verify` 现在会在单元测试与接线检查之后再做一次出口完备性检查，未登记出口或陈旧登记都会让该命令以非 0 退出。2026-12-05 实测输出 `19 call sites mapped to 15/15 registered exits`。
+
 ## 边界
 
 这是**静态登记完备性**检查，不证明运行时入参被正确校验，也不替代 MP09/MP22 的统一 validator 实现。登记表里的「适用校验」是声明，实际生效仍需逐条接线与独立验收。
