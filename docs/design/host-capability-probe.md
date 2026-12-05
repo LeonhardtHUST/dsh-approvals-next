@@ -32,6 +32,10 @@ node scripts/probe-host-capabilities.mjs [--host <dsh-package-dir>] [--json]
 
 子票（CAP02）不需要新入口：现有 `assertLiveRoot` 会拒绝子代理来源，正确做法是保留「不代答」并显示原会话入口；跨树交接若要做，必须显式传递原始 attempt 与发起者身份。
 
+## 完整提案
+
+两个成员的类型、失败码、七条不变量与 A1–A8 验收清单见 [Host 侧最小 API 提案](host-api-proposal-cap01.md)。
+
 ## 边界
 
 - 本探针只证明「源码文本里有/没有这个标识符」，不证明其语义、线程安全或权限正确。
