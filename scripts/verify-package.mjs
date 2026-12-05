@@ -44,6 +44,20 @@ export function verifyPackageFiles(files, manifest) {
     "lib/guard/decision-result.js", "lib/guard/caller-receipt.js", "lib/guard/explanation.js", "lib/guard/review-input.js",
     "lib/guard/cache-identity.js", "lib/usage.js", "lib/usage-store.js", "lib/in-flight.js",
     "lib/vendor/microcharts-charts.css", "docs/security-revision.md", "docs/releasing.md",
+    // Unified-interaction contract modules: a silent packaging exclusion would leave
+    // the shipped plugin without the frozen contracts its docs reference.
+    "lib/guard/contracts/review-v2.js", "lib/guard/contracts/provider-v1.js",
+    "lib/guard/contracts/execution-binding-v1.js", "lib/guard/contracts/guard-result-v1.js",
+    "lib/guard/contracts/interaction-link-v1.js", "lib/guard/contracts/consent-phase-v1.js",
+    "lib/guard/contracts/receipt-retention-v1.js",
+    "lib/guard/context-v2/projection.js", "lib/guard/context-v2/authority-chain.js",
+    "lib/guard/context-v2/projection-generation.js", "lib/guard/context-v2/review-assembly.js",
+    "lib/guard/evidence-v2/pinned-range.js", "lib/guard/evidence-v2/prefetch-manifest.js",
+    "lib/guard/evidence-v2/reference-policy.js", "lib/guard/evidence-v2/env-projection.js",
+    "lib/guard/evidence-v2/budget.js", "lib/guard/evidence-v2/capability-availability.js",
+    "lib/guard/evidence-v2/execution-facts.js",
+    "lib/guard/capability-matrix-v1.js", "lib/guard/canonical-args-v2.js", "lib/guard/exit-paths.js",
+    "lib/guard/effect-evidence-v2.js",
   ];
   for (const name of required) assert.ok(files.has(name), `Missing packed file: ${name}`);
   for (const name of files.keys()) {
