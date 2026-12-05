@@ -132,7 +132,7 @@ async function flush() {
  * 加载客户端 bundle，并保留插件生命周期（不像 applyClientForRender 那样立刻
  * dispose：dispose 会把 hostOpenSession 清空，正是「打开会话」用例要测的东西）。
  */
-async function loadClient({ lang = "zh", status = {}, pending = [], enabled = true, postFails = false } = {}) {
+async function loadClient({ lang = "zh", status = {}, pending = [], enabled = true, postFails = false, postHangs = false } = {}) {
   const source = readFileSync(new URL("../lib/client.js", import.meta.url), "utf8");
   loadSeq += 1;
   const dataUrl = `data:text/javascript;base64,${Buffer.from(`${source}\n// approvals-panel-${loadSeq}\n`, "utf8").toString("base64")}`;
@@ -143,7 +143,7 @@ async function loadClient({ lang = "zh", status = {}, pending = [], enabled = tr
   const pollers = new Map();
   const deadlines = new Map();
   let timerSeq = 0;
-  const server = { pending: pending.map((item) => ({ ...item })), enabled, postFails, failGet: false };
+  const server = { pending: pending.map((item) => ({ ...item })), enabled, postFails, postHangs, failGet: false };
 
   const originalFetch = globalThis.fetch;
   globalThis.fetch = async (url, init) => {
@@ -152,6 +152,11 @@ async function loadClient({ lang = "zh", status = {}, pending = [], enabled = tr
     requests.push({ url: text, method, body: init?.body });
     if (text.includes("/approvals")) {
       if (method === "POST") {
+        if (server.postHangs) {
+          return new Promise((resolve, reject) => {
+            init.signal?.addEventListener("abort", () => reject(Object.assign(new Error("aborted"), { name: "AbortError" })), { once: true });
+          });
+        }
         if (server.postFails) return { ok: false, status: 500, text: async () => JSON.stringify({ error: "fixture" }) };
         const body = JSON.parse(init.body);
         const index = server.pending.findIndex((item) => item.id === body.id);
@@ -223,6 +228,7 @@ async function loadClient({ lang = "zh", status = {}, pending = [], enabled = tr
     registrations, opened, requests, server, pollers, deadlines,
     runtime: globalThis.__clientRuntime,
     poll: () => { for (const { fn } of pollers.values()) void fn(); },
+    fireDeadlines: () => { for (const { fn } of deadlines.values()) void fn(); },
     unmount: () => {
       globalThis.__clientRuntime.lifecycle.dispose();
       restoreFetch();
@@ -505,5 +511,28 @@ test("动作失败保留票据并提示未确认；回读成功后再清除提�
   tree = runtime.render(main.component, { useSessions }).tree;
   text = textOf(tree).join("\n");
   assert.doesNotMatch(text, /未能确认审批结果/, "成功回读后旧提示不应继续留着");
+  client.unmount();
+});
+
+test("POST 超时后释放提交态并提示未确认，不会永久禁用按钮", async () => {
+  const client = await loadClient({ pending: [ticket()], postHangs: true });
+  const { main } = registrationsOf(client);
+  const runtime = client.runtime;
+  let tree = await mount(client, main.component, { useSessions });
+  // 动作后的自动回读也让它失败，提示才留得住（成功回读会清除提示）。
+  client.server.failGet = true;
+  const approve = buttonsOf(tree).find((button) => buttonText(button) === "批准本次调用");
+  approve.props.onClick();
+  await flush();
+  tree = runtime.render(main.component, { useSessions }).tree;
+  assert.match(textOf(tree).join("\n"), /正在提交审批…/, "提交中应显示进度");
+
+  client.fireDeadlines(); // 触发 10 秒 POST 超时，abort 在途请求
+  await flush();
+  tree = runtime.render(main.component, { useSessions }).tree;
+  const text = textOf(tree).join("\n");
+  assert.doesNotMatch(text, /正在提交审批…/, "超时后必须释放提交态");
+  assert.match(text, /未能确认审批结果/, "超时按「未确认」处理，不宣称成功");
+  assert.match(text, /rm -rf build/, "未确认时票据仍留在列表");
   client.unmount();
 });
