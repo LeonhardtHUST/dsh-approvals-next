@@ -15,7 +15,7 @@ import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { createApprovalsInboxRoute } from "../lib/guard/consent-panel.js";
 import { createConsentQueue } from "../lib/guard/consent-queue.js";
-import { waitForPanelSurvey } from "../lib/guard/consent.js";
+import { PANEL_ACKNOWLEDGE, PANEL_STOP, waitForPanelSurvey } from "../lib/guard/consent.js";
 import { allowlistSignature, createAllowlistStore } from "../lib/guard/session-allowlist.js";
 import { createGuardFixture } from "./helpers/guard-fixture.js";
 
@@ -241,3 +241,53 @@ test("an inbox rejection denies a call blocked in another session", { timeout: 8
     assert.equal(fixture.sideEffects, 0);
   } finally { await fixture.cleanup(); }
 });
+
+test("a failed grant leaves the ticket pending and records no decision", async () => {
+  const queue = createConsentQueue();
+  const ticket = ownTicket(queue, "session-grantless");
+  const route = inbox(queue, { add: async () => undefined });
+  assert.equal((await route({ id: ticket.id, action: "approve" })).status, 404);
+  assert.equal(queue.decision(ticket.id), undefined, "no decision without a grant");
+  assert.deepEqual(queue.listAll().map((item) => item.id), [ticket.id], "the ticket stays available for a retry");
+});
+
+test("a ticket that expires while the grant is written returns 410 and withdraws the grant", async () => {
+  const queue = createConsentQueue({ ttlMs: 5 });
+  const ticket = ownTicket(queue, "session-slow-grant");
+  const granted = [];
+  const removed = [];
+  const route = inbox(queue, {
+    async add() { await delay(20); const grant = { id: "grant-slow" }; granted.push(grant); return grant; },
+    async remove(id) { removed.push(id); },
+  });
+  const response = await route({ id: ticket.id, action: "approve" });
+  assert.equal(response.status, 410);
+  assert.equal(granted.length, 1);
+  assert.deepEqual(removed, ["grant-slow"], "the one-shot grant must not outlive the ticket");
+  assert.equal(queue.decision(ticket.id), undefined, "an expired ticket is not recorded as approved");
+  assert.deepEqual(queue.listAll(), []);
+});
+
+test("two decisions racing on one ticket: only the first is accepted", async () => {
+  const queue = createConsentQueue();
+  const ticket = ownTicket(queue, "session-race");
+  const allowlist = createAllowlistStore();
+  const route = inbox(queue, allowlist);
+  const statuses = await Promise.all([route({ id: ticket.id, action: "approve" }), route({ id: ticket.id, action: "approve" })]);
+  assert.deepEqual(statuses.map((response) => response.status).sort(), [200, 404]);
+});
+
+for (const selected of ["acknowledge", "stop"]) {
+  test(`the session survey still completes normally next to an inbox waiter (${selected})`, async () => {
+    const queue = createConsentQueue();
+    const ticket = ownTicket(queue, "session-survey");
+    const ctx = { get: (name) => name === "userQuestions" ? {
+      ask: async () => ({ answers: [{ id: "decision-engine-panel-wait", selected: [selected === "acknowledge" ? PANEL_ACKNOWLEDGE : PANEL_STOP] }] }),
+    } : undefined };
+    const exec = { name: fixtureTool, arguments: exact, agent: { session: { id: "session-survey", header: { cwd: "/fixture" } } } };
+    const survey = await waitForPanelSurvey({ ctx, exec, ticket, timeoutMs: 1000,
+      inboxDecisionWait: (signal) => queue.waitForInboxDecision(ticket.id, signal),
+    });
+    assert.equal(survey, selected === "acknowledge" ? "acknowledged" : "stopped");
+  });
+}
