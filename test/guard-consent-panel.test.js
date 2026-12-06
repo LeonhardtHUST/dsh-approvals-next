@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
-import { consentTreeOrigin, createConsentPanelRoute } from "../lib/guard/consent-panel.js";
+import { consentTreeOrigin, createAllowlistRoute, createConsentPanelRoute } from "../lib/guard/consent-panel.js";
 import { createConsentQueue } from "../lib/guard/consent-queue.js";
 import { allowlistSignature, createAllowlistStore } from "../lib/guard/session-allowlist.js";
 import { createGuardFixture } from "./helpers/guard-fixture.js";
@@ -338,4 +338,39 @@ test("an expired ticket from another session is not disclosed to a foreign viewe
   const owner = await fetch("session-owner", { id: ticket.id, action: "approve" });
   assert.equal(owner.status, 410, "the owning session still learns that it was too late");
   assert.deepEqual(await owner.json(), { error: "ticket expired" });
+});
+
+test("the allowlist admin surface requires the owner browser for list and delete", async () => {
+  // GUARD-006：放行规则决定哪些签名免审，列举与删除都是改变授权结果的写面，
+  // 不能由 API owner（或任何非本浏览器主体）静默操作。
+  const removed = [];
+  const allowlist = {
+    list: async (sessionId) => [{ id: "rule-1", sessionId: sessionId ?? "session-x" }],
+    remove: async (id) => { removed.push(id); return true; },
+    clearSession: async (sessionId) => { removed.push(`session:${sessionId}`); return 2; },
+  };
+  const make = (connection) => createAllowlistRoute({ connection, allowlist, reloadConfig: async () => {}, enabled: () => true });
+  const call = (route, method, query = "") => route.fetch(new Request(`http://fixture.invalid${route.path}${query}`, { method }));
+
+  for (const [admission, status] of [
+    [{ rejection: 401 }, 401],
+    [{ rejection: 403 }, 403],
+    [{ peer: { ...browserPeer, interactions: "none" } }, 403],
+    [{ peer: { ...browserPeer, id: "api-owner" } }, 403],
+    [{ peer: { ...browserPeer, principal: { kind: "guest" } } }, 403],
+  ]) {
+    const route = make({ browserPeer, admit: () => admission });
+    assert.equal((await call(route, "GET")).status, status);
+    assert.equal((await call(route, "DELETE", "?id=rule-1")).status, status);
+  }
+  assert.deepEqual(removed, [], "no un-admitted surface may delete a rule");
+
+  const route = make(browser);
+  const list = await call(route, "GET", "?sessionId=session-a");
+  assert.equal(list.status, 200);
+  assert.deepEqual((await list.json()).entries.map((entry) => entry.id), ["rule-1"]);
+  assert.equal((await call(route, "DELETE", "?id=rule-1")).status, 200);
+  assert.equal((await call(route, "DELETE", "?sessionId=session-a")).status, 200);
+  assert.deepEqual(removed, ["rule-1", "session:session-a"]);
+  assert.equal((await call(route, "DELETE")).status, 400, "no target is a client error, not a silent success");
 });
