@@ -1,0 +1,45 @@
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: '09:00'
+      timezone: Asia/Shanghai
+    commit-message:
+      prefix: 'build(deps): 更新依赖 '
+    groups:
+      commitlint:
+        patterns:
+          - '@commitlint/*'
+        update-types:
+          - minor
+          - patch
+
+  - package-ecosystem: npm
+    directory: /site
+    schedule:
+      interval: weekly
+      day: monday
+      time: '09:20'
+      timezone: Asia/Shanghai
+    commit-message:
+      prefix: 'build(deps): 更新站点依赖 '
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: '09:40'
+      timezone: Asia/Shanghai
+    commit-message:
+      prefix: 'ci(deps): 更新工作流依赖 '
+    groups:
+      github-maintained-actions:
+        patterns:
+          - 'actions/*'
+        update-types:
+          - minor
+          - patch

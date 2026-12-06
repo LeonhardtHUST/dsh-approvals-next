@@ -27,7 +27,7 @@ function fixture({ sandbox = "workspace-write", approval = "never", withFilesyst
   };
   const configDir = join(home, "plugins", "dsh-decision-engine");
   mkdirSync(configDir, { recursive: true });
-  writeFileSync(join(configDir, "config.yml"), `enabled: true\nmode: enforce\npointAuthorize: enforce\nprovider: bamboonode\nbamboonodeApiKey: sk-fixture-only-00000\nkeyStorage: config\nserverProvider: false\ndecisionsTabEnabled: false\nguardDeferOutsideWorkspace: ${deferOutsideWorkspace}\n`);
+  writeFileSync(join(configDir, "config.yml"), `enabled: true\nmode: enforce\npointAuthorize: enforce\nprovider: bamboonode\nbamboonodeApiKey: sk-fixture-only-00000\nkeyStorage: config\nserverProvider: false\ndecisionsTabEnabled: false\nguardConsentQueue: false\nguardDeferOutsideWorkspace: ${deferOutsideWorkspace}\n`);
   const ctx = { logger: { info() {}, warn() {}, debug() {} }, get: (name) => services[name], on(name, listener) { const list = hooks.get(name) ?? []; list.push(listener); hooks.set(name, list); return () => {}; }, inject(_names, callback) { callback(); }, plugin() {}, effect() {} };
   apply(ctx, {});
   const session = { id: "fixture-session", header: { cwd: root }, snapshotEvents: () => [] };

@@ -97,7 +97,8 @@
     "verify:release": "node scripts/verify-release.mjs",
     "pack:release": "vp pm pack --pack-destination release-artifacts --json",
     "install:dev": "node scripts/install-dev.mjs",
-    "verify": "node --test --test-timeout=60000 test/*.test.js && node scripts/verify-wiring.mjs"
+    "verify": "node --test --test-timeout=60000 test/*.test.js && node scripts/verify-wiring.mjs && node scripts/verify-exit-paths.mjs",
+    "verify:exits": "node scripts/verify-exit-paths.mjs"
   },
   "devDependencies": {
     "@commitlint/cli": "^21.2.4",

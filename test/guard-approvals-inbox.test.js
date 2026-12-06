@@ -6,8 +6,9 @@
  *   2. 从全局面板做的决定只取消了票据，却没有把授权绑回**原会话、原签名**。
  *   3. 未认证的 Peer（API / 非 owner / 非浏览器）也能读取或决定别的会话。
  *   4. 子智能体票据被当成会话授权（`always`）——它只对应一次活执行。
- *   5. 跨会话批准后原会话的调用仍卡在问卷里（用户不在那个会话，没人回答）。
+ *   5. 跨会话批准后原会话的调用仍未恢复（推送式结算必须唤醒被挂起的原调用）。
  *   6. 会话内决定错误地唤醒「只等收件箱」的等待者，改变原有两步确认行为。
+ *   7. 全局面板顺手写下一张按签名放行的授权，让未改动的重试有机会蹭过审批。
  */
 
 import assert from "node:assert/strict";
@@ -40,6 +41,16 @@ function childTicket(queue, rootId, sessionId = "fixture-child", execution = Sym
     signature: allowlistSignature({ name: fixtureTool, arguments: exact }) });
 }
 
+/** The blocked call is a live ticket: wait for that instead of a session card. */
+async function waitForTicket(queue) {
+  for (let attempt = 0; attempt < 400; attempt += 1) {
+    const [ticket] = queue.listAll();
+    if (ticket !== undefined) return ticket;
+    await delay(10);
+  }
+  throw new Error("the call was never queued for the panel");
+}
+
 test("the global list spans sessions and exposes only the public projection", () => {
   const queue = createConsentQueue();
   const own = ownTicket(queue, "session-a");
@@ -56,7 +67,7 @@ test("the global list spans sessions and exposes only the public projection", ()
   assert.deepEqual(queue.list("session-a").map((item) => item.id), [own.id]);
 });
 
-test("an inbox decision claims a grant for the ticket's own session and is never replayable", async () => {
+test("an inbox decision settles the ticket once and writes no signature-scoped grant", async () => {
   const queue = createConsentQueue();
   const allowlist = createAllowlistStore();
   const ticket = ownTicket(queue, "session-a");
@@ -64,17 +75,17 @@ test("an inbox decision claims a grant for the ticket's own session and is never
   const response = await route({ id: ticket.id, action: "approve" });
   assert.equal(response.status, 200);
   assert.deepEqual(await response.json(), { ok: true, id: ticket.id, action: "approve" });
-  const exec = { name: fixtureTool, arguments: exact };
-  assert.ok(await allowlist.match("session-a", exec), "the grant binds to the ticket signature, not request data");
-  assert.equal(await allowlist.match("session-a", exec), undefined, "a one-shot approval is consumed by the first match");
-  assert.equal(await allowlist.match("session-a", { name: fixtureTool, arguments: { path: "other" } }), undefined,
-    "the grant never widens to different arguments");
   assert.equal(queue.decision(ticket.id), "approve");
+  // 被挂起的原调用靠自己那次调用的令牌授权恢复，面板因此不能留下按签名
+  // 放行的授权——否则一次未改动的重试就能蹭过这次审批。
+  const exec = { name: fixtureTool, arguments: exact };
+  assert.equal(await allowlist.match("session-a", exec), undefined, "the panel writes no grant a retry could ride");
+  assert.deepEqual(await allowlist.list(), []);
   assert.equal((await route({ id: ticket.id, action: "approve" })).status, 404, "one decision per ticket");
   assert.equal((await route({ id: ticket.id, action: "reject" })).status, 404);
 });
 
-test("an inbox rejection records a denial without creating a grant; 'always' keeps a session grant", async () => {
+test("an inbox decision records the action and leaves the allowlist untouched", async () => {
   const queue = createConsentQueue();
   const allowlist = createAllowlistStore();
   const rejected = ownTicket(queue, "session-r");
@@ -83,12 +94,10 @@ test("an inbox rejection records a denial without creating a grant; 'always' kee
   assert.equal((await route({ id: rejected.id, action: "reject" })).status, 200);
   assert.equal(queue.decision(rejected.id), "reject");
   assert.deepEqual(await allowlist.list(), []);
+  // 「本会话总是允许」的常驻规则由原调用自己在恢复时写入，面板不代劳。
   assert.equal((await route({ id: always.id, action: "always" })).status, 200);
-  const [grant] = await allowlist.list("session-w");
-  assert.equal(grant.sessionId, "session-w");
-  const alwaysExec = { name: fixtureTool, arguments: { path: "other" } };
-  assert.ok(await allowlist.match("session-w", alwaysExec), "an always grant matches");
-  assert.ok(await allowlist.match("session-w", alwaysExec), "a session grant is not one-shot");
+  assert.equal(queue.decision(always.id), "always");
+  assert.deepEqual(await allowlist.list(), []);
 });
 
 test("child tickets can be settled from the inbox but never become session grants", async () => {
@@ -201,16 +210,13 @@ test("waitForPanelSurvey is released by an inbox decision and cancels the pendin
 test("an inbox approval continues a call blocked in another session", { timeout: 8000 }, async () => {
   const queue = createConsentQueue();
   const allowlist = createAllowlistStore();
-  let opened;
-  const shown = new Promise((resolve) => { opened = resolve; });
   const fixture = await createGuardFixture({ approval: "never", allowlist, consentQueue: queue,
-    // The operator is not looking at this session: the survey card stays unanswered.
-    userQuestions: (request) => { opened(request); return new Promise(() => {}); },
+    // 跨会话审批走推送式结算：被挂起的会话既不需要也不应该再弹问卷。
+    userQuestions: () => assert.fail("a cross-session inbox decision must not need a session card"),
   });
   try {
     const pending = fixture.run("pwsh", { command: "Remove-Item -Recurse fixture-only.txt" });
-    await shown;
-    const [ticket] = queue.listAll();
+    const ticket = await waitForTicket(queue);
     assert.ok(ticket, "the call must be queued for the panel");
     assert.equal(fixture.sideEffects, 0);
     assert.equal((await inbox(queue, allowlist)({ id: ticket.id, action: "approve" })).status, 200);
@@ -218,22 +224,19 @@ test("an inbox approval continues a call blocked in another session", { timeout:
     assert.equal(decision.kind, "allow");
     assert.equal(fixture.sideEffects, 1, "the inbox approval releases the original blocked call");
     assert.equal(fixture.records.at(-1).audit.consent, "approved");
-    assert.equal(await allowlist.match(fixture.root, exec, fixture.root), undefined, "the one-shot grant was consumed by the original call");
+    assert.equal(await allowlist.match(fixture.root, exec, fixture.root), undefined, "the decision wrote no reusable grant");
   } finally { await fixture.cleanup(); }
 });
 
 test("an inbox rejection denies a call blocked in another session", { timeout: 8000 }, async () => {
   const queue = createConsentQueue();
   const allowlist = createAllowlistStore();
-  let opened;
-  const shown = new Promise((resolve) => { opened = resolve; });
   const fixture = await createGuardFixture({ approval: "never", allowlist, consentQueue: queue,
-    userQuestions: (request) => { opened(request); return new Promise(() => {}); },
+    userQuestions: () => assert.fail("a cross-session inbox decision must not need a session card"),
   });
   try {
     const pending = fixture.run("pwsh", { command: "Remove-Item -Recurse fixture-only.txt" });
-    await shown;
-    const [ticket] = queue.listAll();
+    const ticket = await waitForTicket(queue);
     assert.equal((await inbox(queue, allowlist)({ id: ticket.id, action: "reject" })).status, 200);
     const { decision } = await pending;
     assert.equal(decision.kind, "deny");
@@ -242,49 +245,39 @@ test("an inbox rejection denies a call blocked in another session", { timeout: 8
   } finally { await fixture.cleanup(); }
 });
 
-test("a failed grant leaves the ticket pending and records no decision", async () => {
+test("a refused grant leaves the ticket pending and records no decision", async () => {
   const queue = createConsentQueue();
   const ticket = ownTicket(queue, "session-grantless");
-  const route = inbox(queue, { add: async () => undefined });
-  assert.equal((await route({ id: ticket.id, action: "approve" })).status, 404);
+  assert.equal(await queue.decideFromInbox(ticket.id, "approve", async () => false), undefined);
   assert.equal(queue.decision(ticket.id), undefined, "no decision without a grant");
   assert.deepEqual(queue.listAll().map((item) => item.id), [ticket.id], "the ticket stays available for a retry");
 });
 
-test("a ticket that expires while the grant is written returns 410 and withdraws the grant", async () => {
+test("a ticket that expires while the grant is written is never recorded as approved", async () => {
   // 用可注入时钟推进过期，避免依赖真实计时抖动。
   let clock = 1000;
   const queue = createConsentQueue({ ttlMs: 10, now: () => clock });
   const ticket = ownTicket(queue, "session-slow-grant");
-  const granted = [];
-  const removed = [];
-  const route = inbox(queue, {
-    async list() { return []; },
-    async add() { clock += 100; const grant = { id: "grant-slow" }; granted.push(grant); return grant; },
-    async remove(id) { removed.push(id); },
-  });
-  const response = await route({ id: ticket.id, action: "approve" });
-  assert.equal(response.status, 410);
-  assert.equal(granted.length, 1);
-  assert.deepEqual(removed, ["grant-slow"], "the one-shot grant must not outlive the ticket");
+  const decided = await queue.decideFromInbox(ticket.id, "approve", async () => { clock += 100; return true; });
+  assert.equal(decided.expired, true, "a late settlement reports expiry instead of success");
   assert.equal(queue.decision(ticket.id), undefined, "an expired ticket is not recorded as approved");
   assert.deepEqual(queue.listAll(), []);
 });
 
-test("a late expiry never withdraws a grant that already existed", async () => {
-  let clock = 1000;
-  const queue = createConsentQueue({ ttlMs: 10, now: () => clock });
-  const ticket = ownTicket(queue, "session-existing-grant");
-  const existing = { id: "grant-existing" };
-  const removed = [];
-  const route = inbox(queue, {
-    async list() { return [existing]; },
-    async add() { clock += 100; return existing; },
-    async remove(id) { removed.push(id); },
-  });
-  const response = await route({ id: ticket.id, action: "always" });
-  assert.equal(response.status, 410);
-  assert.deepEqual(removed, [], "an older standing grant must survive a late expiry");
+test("the inbox route never reads or mutates the allowlist", async () => {
+  // 面板不写按签名放行的授权，因此也不该读、改、删既有授权——旧版那条
+  // 「过期时只撤回本次新建的授权」的收紧逻辑在新模型里已无对象。
+  const touched = [];
+  const allowlist = {
+    async list() { touched.push("list"); return []; },
+    async add() { touched.push("add"); return { id: "grant" }; },
+    async match() { touched.push("match"); return undefined; },
+    async remove() { touched.push("remove"); },
+  };
+  const queue = createConsentQueue();
+  const ticket = ownTicket(queue, "session-untouched");
+  assert.equal((await inbox(queue, allowlist)({ id: ticket.id, action: "approve" })).status, 200);
+  assert.deepEqual(touched, [], "a panel decision is not an allowlist operation");
 });
 
 test("two decisions racing on one ticket: only the first is accepted", async () => {

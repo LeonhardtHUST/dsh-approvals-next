@@ -35,3 +35,22 @@ jobs:
       - run: vp run verify:guard
       - run: vp run pack:release
       - run: vp run verify:package
+
+  site:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: site
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: voidzero-dev/setup-vp@cab1ab9eaff52d4857875f4f2c016e36af8f2c76
+        with:
+          version: '1.6.0'
+          node-version: '24'
+          cache: false
+          run-install: false
+      - run: npm ci
+      - run: npm run build

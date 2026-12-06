@@ -7,13 +7,13 @@ import { resolve } from "node:path";
 import { setImmediate, setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { createConsentQueue } from "../lib/guard/consent-queue.js";
-import { CONSENT_APPROVE, PANEL_ACKNOWLEDGE } from "../lib/guard/consent.js";
+import { CONSENT_APPROVE } from "../lib/guard/consent.js";
 import { createAllowlistStore } from "../lib/guard/session-allowlist.js";
 import { registerConsentPrompt } from "../lib/guard/notices.js";
 
 const [pipelinePath, listenerPath] = process.argv.slice(2);
 assert.ok(pipelinePath, "pass the installed dsh-tools pipeline module path");
-const { ToolExecutionPipeline, executeToolBatch } = await import(pathToFileURL(resolve(pipelinePath)).href);
+const { ToolExecutionPipeline, executeToolBatch, NativeToolRegistry } = await import(pathToFileURL(resolve(pipelinePath)).href);
 const guardUrl = listenerPath ? pathToFileURL(resolve(listenerPath)) : new URL("../lib/guard/listener.js", import.meta.url);
 const { mountGuard } = await import(guardUrl);
 const { createConsentPanelRoute } = await import(new URL("./consent-panel.js", guardUrl));
@@ -68,7 +68,7 @@ function fixture({ mode = "danger-full-access", approval = "never", guardEnabled
   const agent = { id: "fixture-session", session: { id: "fixture-session", header: { cwd: workspace }, snapshotEvents: () => events,
     append(type, data) { messages.push({ type, data }); return { seq: messages.length }; },
   } };
-  if (survey) services.userQuestions = survey.serviceFor(agent);
+  if (survey) services.userQuestions = { ask: () => assert.fail("a panel-only ticket must not open a second question") };
   if (treeRoot) {
     agent.session.header.origin = "subagent";
     agent.id = agent.session.id = "fixture-child";
@@ -84,9 +84,15 @@ function fixture({ mode = "danger-full-access", approval = "never", guardEnabled
     ) };
     services.userQuestions = { ask: async ({ questions }) => ({ answers: [{ id: questions[0].id, selected: [CONSENT_APPROVE] }] }) };
   }
-  const pipeline = new ToolExecutionPipeline(ctx, rejectRead ? {
-    reject: (name) => name === "list_agents" ? new Error("fixture host pre-dispatch rejection") : undefined,
-  } : {});
+  const definitions = new Map();
+  const pipeline = new ToolExecutionPipeline(ctx, {
+    get(name) {
+      if (!definitions.has(name)) definitions.set(name, tools.executable(name));
+      return definitions.get(name);
+    },
+    reject: (exec) => rejectRead && (typeof exec === "string" ? exec : exec.name) === "list_agents"
+      ? new Error("fixture host pre-dispatch rejection") : undefined,
+  });
   if (guardEnabled) mountGuard(ctx, {
     getConfig: () => ({ enabled: true, guardPolicyMode: "enforce", guardCallerReceipt: receipt }), reloadOwnConfig: async () => {},
     effectivePointModes: () => ({ authorize: "enforce" }), client: {},
@@ -228,6 +234,9 @@ const fiber = registry.plugin(ToolsService);
 await setImmediate();
 assert.ok(registry.tools, "host registry did not activate");
 const registeredTool = "fixture_inventory";
+if (typeof registry.tools.setRoot === "function" && typeof NativeToolRegistry === "function") registry.tools.setRoot(new NativeToolRegistry());
+const executable = (name, scope) => typeof registry.tools.executable === "function"
+  ? registry.tools.executable(name, scope) : registry.tools.get(name, scope);
 registry.tools.register({
   name: registeredTool,
   output: { schema: { type: "string" }, render: () => [] },
@@ -236,84 +245,55 @@ registry.tools.register({
 const scope = {};
 const scoped = createScope(registry, scope);
 try {
-  assert.ok(registry.tools.executable(registeredTool, scope));
+  assert.ok(executable(registeredTool, scope));
   scoped.ctx.get("tools").restrict({ deny: [registeredTool] });
   assert.ok(registry.tools.get(registeredTool), "restricted tool remains registered");
-  assert.equal(registry.tools.executable(registeredTool, scope), undefined);
+  assert.equal(executable(registeredTool, scope), undefined);
   assert.equal(registry.tools.get("fixture_unregistered_tool"), undefined);
-  assert.equal(registry.tools.executable("fixture_unregistered_tool", scope), undefined);
+  assert.equal(executable("fixture_unregistered_tool", scope), undefined);
 } finally {
   await scoped.dispose();
   fiber.dispose();
 }
 
-// Real host pipeline and questions service. Only the browser answerer is stubbed.
-// Two outcomes of the same blocked call: an acknowledgement without a panel
-// decision stays pending (an error result is unavoidable there), while a panel
-// approval must settle the *same* call successfully — no error card at all.
-const { UserQuestionService } = await hostModule("@deepseek-ai/dsh-user-questions");
-
-async function blockedCareCase(decide) {
+// The real host pipeline holds the original tool batch while its panel ticket
+// is pending. The panel owner settles that exact attempt directly.
+async function blockedCareCase(action) {
   const queue = createConsentQueue();
   const allowlist = createAllowlistStore();
-  const opened = Promise.withResolvers();
-  const reply = Promise.withResolvers();
-  let answererScope;
-  const baseQuestions = new Context();
-  const questionFiber = baseQuestions.plugin(UserQuestionService);
   try {
-    await setImmediate();
-    const waitEnv = fixture({ mode: "workspace-write", approval: "never", receipt: true, survey: {
-      queue,
-      allowlist,
-      serviceFor(agent) {
-        baseQuestions.provide("agents", { get: (id) => id === agent.id ? agent : undefined });
-        answererScope = createScope(baseQuestions, agent);
-        answererScope.ctx.on("user-questions/request", (request) => { opened.resolve(request); return reply.promise; });
-        return baseQuestions.userQuestions;
-      },
-    } });
+    const waitEnv = fixture({ mode: "workspace-write", approval: "never", receipt: true, survey: { queue, allowlist } });
     let completed = false;
     const blocked = waitEnv.batch("write", { ...write, sandbox_permissions: "danger-full-access" }).then((result) => { completed = true; return result; });
-    const questionRequest = await Promise.race([opened.promise, blocked.then(() => assert.fail("returned without opening the survey"))]);
-    assert.equal(questionRequest.agent.session.id, "fixture-session");
-    const [question] = questionRequest.questions;
-    assert.equal(question.intent, undefined);
-    assert.equal(queue.list("fixture-session").length, 1);
-    await setImmediate();
+    for (let tries = 0; !completed && !queue.size() && tries < 100; tries++) await setImmediate();
+    const [ticket] = queue.list("fixture-session");
+    assert.ok(ticket, "the live ticket is visible in its original session");
     assert.equal(completed, false, "tool batch advanced before the user answered");
-    assert.deepEqual(waitEnv.requests, [], "native approval must not be called in never mode");
+    assert.deepEqual(waitEnv.requests, []);
     assert.deepEqual(waitEnv.dispatched, []);
-    await decide?.(queue, allowlist);
-    reply.resolve({ answers: [{ id: question.id, selected: [PANEL_ACKNOWLEDGE] }] });
+    assert.equal(queue.take(ticket.id, action)?.action, action);
+    assert.equal(queue.take(ticket.id, action), undefined);
     const result = await blocked;
-    return { waitEnv, result, queue };
+    assert.equal(queue.size(), 0);
+    return { waitEnv, result };
   } finally {
-    await answererScope?.dispose();
-    await questionFiber.dispose();
+    queue.dispose();
   }
 }
 
 {
-  const { waitEnv, result, queue } = await blockedCareCase();
+  const { waitEnv, result } = await blockedCareCase("reject");
   assert.equal(result.message.isError, true);
-  assert.match(result.message.content[0].text, /await_plugin_consent/);
-  assert.equal(queue.list("fixture-session").length, 1, "survey acknowledgement is not an approval");
+  assert.match(result.message.content[0].text, /plugin-survey-rejected/);
   assert.deepEqual(waitEnv.dispatched, []);
-  assert.equal(waitEnv.audits[0].reasonCode, "plugin-consent-required");
+  assert.equal(waitEnv.audits[0].reasonCode, "plugin-survey-rejected");
 }
 {
-  const { waitEnv, result, queue } = await blockedCareCase(async (pending, allowlist) => {
-    const [ticket] = pending.list("fixture-session");
-    const decided = pending.take(ticket.id, "approve");
-    assert.equal(decided?.action, "approve");
-    assert.ok(await allowlist.add({ ...decided, oneShot: true }), "the panel POST records one grant");
-  });
+  const { waitEnv, result } = await blockedCareCase("approve");
   assert.equal(result.message.isError, false, "an approved pending call must not surface as a tool error");
   assert.deepEqual(waitEnv.dispatched, ["write"], "the approved call runs in place");
   assert.equal(waitEnv.audits[0].reasonCode, "plugin-survey-approved");
   assert.equal(waitEnv.audits[0].consent, "approved");
-  assert.equal(queue.list("fixture-session").length, 0);
 }
 
 // Use installed Connection's real admission and dispatcher with an ephemeral
@@ -350,11 +330,10 @@ try { for (const action of ["approve", "reject"]) {
   const signal = AbortSignal.timeout(3000);
   const treeRoot = { id: "fixture-root", session: { id: "fixture-root" } };
   const env = fixture({ mode: "workspace-write", receipt: true, treeRoot, shellProbe: { cwd: resolve("fixture-a") }, survey: {
-    queue: { ...queue, add(input) { const ticket = queue.add(input); enrolled.resolve(ticket); return ticket; } },
+    queue: { ...queue, open(input, options) { const ticket = queue.open(input, options); enrolled.resolve(ticket); return ticket; } },
     allowlist,
-    serviceFor() {},
   } });
-  const route = createConsentPanelRoute({ connection, queue, allowlist, reloadConfig: async () => {}, enabled: () => true });
+  const route = createConsentPanelRoute({ connection, queue, reloadConfig: async () => {}, enabled: () => true });
   const disposeRoute = connection.fetch.register(route);
   const fetchPanel = (viewer, body, cookie = browserCookie) => {
     const request = new Request(`http://dsh.internal${route.path}?sessionId=${viewer}`, {
@@ -406,6 +385,10 @@ try { for (const action of ["approve", "reject"]) {
 {
   const { SystemPrompt } = await hostModule("@deepseek-ai/dsh-system-prompt");
   const ctx = new Context();
+  if (typeof NativeToolRegistry === "function") {
+    await ctx.plugin((await hostModule("@deepseek-ai/dsh-session")).default);
+    await ctx.plugin((await hostModule("@deepseek-ai/dsh-session-projection")).default);
+  }
   const host = ctx.plugin(SystemPrompt, {});
   await host;
   ctx.systemPrompt.context({ name: "approval:policy", order: ctx.systemPrompt.getContextOrder("APPROVAL_POLICY"), text: () => "Native approval is disabled." });
@@ -425,4 +408,4 @@ try { for (const action of ["approve", "reject"]) {
   }
 }
 
-console.log("Host pipeline: never-mode survey, root panel approval/rejection of a waiting child, and prompt assembly passed (in-memory fixtures only)");
+console.log("Host pipeline: live root and child panel resolution, browser-owner admission and prompt assembly passed (isolated fixtures)");

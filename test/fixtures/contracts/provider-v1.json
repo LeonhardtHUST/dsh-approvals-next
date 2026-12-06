@@ -1,0 +1,394 @@
+{
+  "request": {
+    "scope": {
+      "type": "session",
+      "sessionId": "synthetic-session"
+    },
+    "interactionKey": {
+      "hostInstanceId": "synthetic-host",
+      "providerInstanceId": "de",
+      "requestId": "request-1",
+      "attemptId": "attempt-1"
+    },
+    "hostEpoch": "host-epoch-1",
+    "providerEpoch": "provider-epoch-1",
+    "expectedRevision": 3,
+    "operationId": "operation-1",
+    "action": "answer",
+    "data": {
+      "feedback": "  保留正文\n`code` 与 \"引号\"  ",
+      "answers": [
+        {
+          "questionId": "q2",
+          "type": "multiple",
+          "selected": [
+            "b",
+            "a"
+          ],
+          "custom": " 多选补充\n全文 "
+        },
+        {
+          "questionId": "q1",
+          "type": "single",
+          "selected": [],
+          "custom": "仅自定义，不批准"
+        }
+      ]
+    }
+  },
+  "receipt": {
+    "ok": true,
+    "operationId": "operation-1",
+    "interactionKey": {
+      "hostInstanceId": "synthetic-host",
+      "providerInstanceId": "de",
+      "requestId": "request-1",
+      "attemptId": "attempt-1"
+    },
+    "hostEpoch": "host-epoch-1",
+    "providerEpoch": "provider-epoch-1",
+    "expectedRevision": 3,
+    "revision": 4,
+    "action": "answer",
+    "decision": "answered"
+  },
+  "decisionCases": {
+    "valid": [
+      {
+        "action": "approve",
+        "decision": "approved_once"
+      },
+      {
+        "action": "approve",
+        "decision": "approved_rule"
+      },
+      {
+        "action": "reject",
+        "decision": "rejected"
+      },
+      {
+        "action": "return_for_edit",
+        "decision": "returned_for_edit"
+      },
+      {
+        "action": "cancel",
+        "decision": "cancelled"
+      },
+      {
+        "action": "answer",
+        "decision": "answered"
+      }
+    ],
+    "invalid": [
+      {
+        "action": "reject",
+        "decision": "approved_once"
+      },
+      {
+        "action": "reject",
+        "decision": {
+          "status": "pending"
+        }
+      },
+      {
+        "action": "approve",
+        "decision": "rejected"
+      },
+      {
+        "action": "answer",
+        "decision": "approved_rule"
+      },
+      {
+        "action": "cancel",
+        "decision": "pending"
+      },
+      {
+        "action": "return_for_edit",
+        "decision": "unknown"
+      },
+      {
+        "action": "reject",
+        "decision": null
+      },
+      {
+        "action": "reject",
+        "decision": 1
+      },
+      {
+        "action": "reject",
+        "decision": []
+      }
+    ]
+  },
+  "ownerDescription": {
+    "protocolVersion": 1,
+    "hostInstanceId": "synthetic-host",
+    "providerInstanceId": "de",
+    "hostEpoch": "host-epoch-1",
+    "providerEpoch": "provider-epoch-1",
+    "complete": true,
+    "actions": [
+      "approve",
+      "reject",
+      "answer"
+    ],
+    "feedbackChannels": [
+      "tool-result"
+    ],
+    "canGet": true,
+    "canSubscribe": true
+  },
+  "ownerPages": [
+    {
+      "scope": {
+        "type": "session",
+        "sessionId": "synthetic-session"
+      },
+      "items": [
+        {
+          "interactionKey": {
+            "hostInstanceId": "synthetic-host",
+            "providerInstanceId": "de",
+            "requestId": "request-1",
+            "attemptId": "attempt-1"
+          },
+          "hostEpoch": "host-epoch-1",
+          "providerEpoch": "provider-epoch-1",
+          "revision": 3,
+          "status": "pending",
+          "sessionId": "synthetic-session",
+          "data": {
+            "feedback": "  保留正文\n`code` 与 \"引号\"  ",
+            "answers": [
+              {
+                "questionId": "q2",
+                "type": "multiple",
+                "selected": [
+                  "b",
+                  "a"
+                ],
+                "custom": " 多选补充\n全文 "
+              },
+              {
+                "questionId": "q1",
+                "type": "single",
+                "selected": [],
+                "custom": "仅自定义，不批准"
+              }
+            ]
+          }
+        }
+      ],
+      "complete": true,
+      "watermark": 12,
+      "serverTime": 1000,
+      "nextCursor": "page-2",
+      "subscribeCursor": 12
+    },
+    {
+      "items": [],
+      "complete": true,
+      "watermark": 12,
+      "serverTime": 1001
+    }
+  ],
+  "reads": {
+    "getRequest": {
+      "scope": {
+        "type": "session",
+        "sessionId": "synthetic-session"
+      },
+      "interactionKey": {
+        "hostInstanceId": "synthetic-host",
+        "providerInstanceId": "de",
+        "requestId": "request-1",
+        "attemptId": "attempt-1"
+      },
+      "hostEpoch": "host-epoch-1",
+      "providerEpoch": "provider-epoch-1"
+    },
+    "getResult": {
+      "status": "pending",
+      "item": {
+        "interactionKey": {
+          "hostInstanceId": "synthetic-host",
+          "providerInstanceId": "de",
+          "requestId": "request-1",
+          "attemptId": "attempt-1"
+        },
+        "hostEpoch": "host-epoch-1",
+        "providerEpoch": "provider-epoch-1",
+        "revision": 3,
+        "status": "pending",
+        "sessionId": "synthetic-session",
+        "data": {
+          "feedback": "  保留正文\n`code` 与 \"引号\"  ",
+          "answers": [
+            {
+              "questionId": "q2",
+              "type": "multiple",
+              "selected": [
+                "b",
+                "a"
+              ],
+              "custom": " 多选补充\n全文 "
+            },
+            {
+              "questionId": "q1",
+              "type": "single",
+              "selected": [],
+              "custom": "仅自定义，不批准"
+            }
+          ]
+        }
+      },
+      "watermark": 12
+    },
+    "subscribeRequest": {
+      "scope": {
+        "type": "session",
+        "sessionId": "synthetic-session"
+      },
+      "cursor": 12
+    },
+    "previous": {
+      "scope": {
+        "type": "session",
+        "sessionId": "synthetic-session"
+      },
+      "cursor": 12,
+      "watermark": 12,
+      "items": [
+        {
+          "interactionKey": {
+            "hostInstanceId": "synthetic-host",
+            "providerInstanceId": "de",
+            "requestId": "request-1",
+            "attemptId": "attempt-1"
+          },
+          "hostEpoch": "host-epoch-1",
+          "providerEpoch": "provider-epoch-1",
+          "revision": 3,
+          "status": "pending",
+          "sessionId": "synthetic-session",
+          "data": {
+            "feedback": "  保留正文\n`code` 与 \"引号\"  ",
+            "answers": [
+              {
+                "questionId": "q2",
+                "type": "multiple",
+                "selected": [
+                  "b",
+                  "a"
+                ],
+                "custom": " 多选补充\n全文 "
+              },
+              {
+                "questionId": "q1",
+                "type": "single",
+                "selected": [],
+                "custom": "仅自定义，不批准"
+              }
+            ]
+          }
+        }
+      ],
+      "hostEpoch": "host-epoch-1",
+      "providerEpoch": "provider-epoch-1",
+      "hostInstanceId": "synthetic-host",
+      "providerInstanceId": "de"
+    },
+    "batch": {
+      "events": [
+        {
+          "seq": 13,
+          "type": "terminal",
+          "item": {
+            "interactionKey": {
+              "hostInstanceId": "synthetic-host",
+              "providerInstanceId": "de",
+              "requestId": "request-1",
+              "attemptId": "attempt-1"
+            },
+            "hostEpoch": "host-epoch-1",
+            "providerEpoch": "provider-epoch-1",
+            "revision": 4,
+            "status": "answered",
+            "sessionId": "synthetic-session",
+            "data": {
+              "feedback": "  保留正文\n`code` 与 \"引号\"  ",
+              "answers": [
+                {
+                  "questionId": "q2",
+                  "type": "multiple",
+                  "selected": [
+                    "b",
+                    "a"
+                  ],
+                  "custom": " 多选补充\n全文 "
+                },
+                {
+                  "questionId": "q1",
+                  "type": "single",
+                  "selected": [],
+                  "custom": "仅自定义，不批准"
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "watermark": 13,
+      "serverTime": 1002,
+      "cursor": 13
+    },
+    "historyRequest": {
+      "protocolVersion": 1,
+      "scope": {
+        "type": "session",
+        "sessionId": "synthetic-session"
+      },
+      "interactionKey": {
+        "hostInstanceId": "synthetic-host",
+        "providerInstanceId": "de",
+        "requestId": "request-1",
+        "attemptId": "attempt-1"
+      },
+      "originalEpoch": {
+        "hostEpoch": "host-epoch-1",
+        "providerEpoch": "provider-epoch-1"
+      },
+      "operationId": "operation-1",
+      "binding": {
+        "expectedRevision": 3,
+        "action": "answer",
+        "payloadDigest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    },
+    "historyResult": {
+      "protocolVersion": 1,
+      "ok": true,
+      "receipt": {
+        "ok": true,
+        "operationId": "operation-1",
+        "interactionKey": {
+          "hostInstanceId": "synthetic-host",
+          "providerInstanceId": "de",
+          "requestId": "request-1",
+          "attemptId": "attempt-1"
+        },
+        "hostEpoch": "host-epoch-1",
+        "providerEpoch": "provider-epoch-1",
+        "expectedRevision": 3,
+        "revision": 4,
+        "action": "answer",
+        "decision": "answered"
+      },
+      "binding": {
+        "expectedRevision": 3,
+        "action": "answer",
+        "payloadDigest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    }
+  }
+}
