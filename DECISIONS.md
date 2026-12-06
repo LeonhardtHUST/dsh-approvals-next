@@ -20,6 +20,18 @@
 
 **边界**：未安装到现用 `web` profile（需用户授权），真实 Web 的侧边栏入口、角标与跨会话批准链路未验收；未推送、未发布、未升版本。若宿主版本没有 `sidebar.panellist` / `main` 槽位，注册会静默等待声明（`inject`），不影响既有会话标签页。残留（窄，方向在意图内）：既有一次性授权遇到 `always` 且写入期间过期时，410 只撤回本次新建授权，既有条目已被 `add` 升级为长期授权。已知限制：同一会话已有另一张问卷占用 `activePanelSurveys` 时，新票据的 survey 走 `busy` 分支，从收件箱批准仍会写入授权，但原调用可能已按 `plugin-consent-required` 结束——这是既有路径，本次未改变。
 
+## DEC-097 审批面板改挂 DSH 右侧栏：「开始」页卡片 + 会话内标签页（2026-12-06）
+
+**背景**：DEC-096 把审批面板放在左侧 `sidebar.panellist` 全局面板列表。用户以实际界面纠正：他要的是 DSH **右侧栏**（右侧面板）里的审批面板，不是左侧导航列。左侧入口已在现用构建中被用户看到（截图），说明注册路径本身有效，但位置不对。
+
+**决定**：移除 `sidebar.panellist` 与 `main` 的全局面板注册，改为右侧栏标签页。用 `ctx.get("sidebarRightTabs")` 注册标签页类型（`id=@leonhardthust/dsh-decision-engine/approvals`、`kind=decisionEngineApprovals`、`priority=extension`），类型自带一个 `guide` 卡片，出现在右侧栏「开始」页；正文注册到 `sidebar.right.pane.tab`、标题注册到 `sidebar.right.pane.tab.title`，key 都是类型 id，点「开始」页卡片按 kind 打开标签页。右栏宽度有限，组件改成紧凑版（小字号、短标签、命令预览限高），标签页标题实时显示待审数量；「打开会话」仍跳到来源会话。服务端 `/approvals` 路由、队列与 `source=inbox` 唤醒沿用合并后的实现，本次不改。
+
+**为什么不保留左侧入口**：用户目标是右侧就地查看/处理；左右各一份入口会形成重复面板与两条维护面。Notifier 的左侧「Notify & Control」是通知面，不是 DE 审批票入口。
+
+**与 DEC-096 的关系**：DEC-096 的“决定一”（左侧 `sidebar.panellist` + `main`）作废；其服务端收件箱与 `source=inbox` 唤醒部分已被后续两仓合并继续演进（队列改为 open/settled + return/feedback 等，见 TODO 的主线合并记录），以当前代码为准。另，DEC-096 中“面板写按签名 allowlist 授权”的描述在合并模型中已被替换，也不再适用。
+
+**验证**：客户端用例 17/17（类型/正文/标题同 id 注册、左侧与 main 不再注册、双语 guide 文案、注册表晚到重试、图标角标、标题数量、跨会话列表、批准/拒绝/always、子票无 always、打开会话、空/禁用/错误态、刷新与轮询、卸载停表、英文无中文、连点/失败/超时）；全量 `vp run test` 1931/1931、`vp run verify:wiring`、`vp run verify:guard` 退出码 0。开发构建 `1.18.11+d0896f1.261206090932` 已由 `scripts/install-dev.mjs` 安装到现用 `web` profile：profile 依赖指向本次 tarball、bundles 24 项含 DE、安装后 `lib` 与仓库逐文件一致；遥测在同一宿主进程内出现该版本（`pluginVersion` 计数 28），说明宿主侧已热重载。**未验收**：真实宿主右侧栏渲染与点击「开始」页卡片打开标签页，需要刷新 Web GUI 后人工确认；ego 浏览器侧此前已记录连通性失效，本次未复测。未推送、未发布、未升版本。
+
 ## DEC-095 Bash 字面文档写入不因正文关键词走强制删除审批（2026-11-30）
 
 **根因**：遇到 here-doc 时整段扫描会把文档中的命令示例判为实际操作。仅在 Bash 工具、单条 `cat`、单引号定界符、字面相对目标及第一个结束定界符之后无命令时排除文档正文；其他工具方言、解释器、展开、链和不完整语法不受此变更影响。
