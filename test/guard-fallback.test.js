@@ -3,7 +3,13 @@ import assert from "node:assert/strict";
 import { fallbackSelection, guardModelCatalog, redactGuardData, reviewWithFallback } from "../lib/guard/fallback.js";
 
 const session = { id: "fixture", requestHeader: () => ({ config: { provider: "host", model: "session", reasoningEffort: "medium" } }) };
-const base = { config: { guardFallback: "session", timeoutMs: 30 }, mandatory: { status: "unknown" }, state: { tool: "pwsh" }, session };
+// 确定性 fixture 预算：reviewDeadline 按 performance.now() 墙钟判定（lib/guard/deadline.js 的
+// expiresAt/check），30ms 预算在默认并发（node --test 多文件并行）或高 CPU 争用下可能在 stub
+// stream 产出前到期，把确定性的回答误判成 deny/review-timeout（EXIST-FAIL-01）。其余用例验证的
+// 是回答协议与失败分类，不是超时，因此给足预算；真正验证超时失败的用例改用下面的 tightConfig，
+// 仍在 30ms 真实超时下断言 deny。
+const base = { config: { guardFallback: "session", timeoutMs: 1000 }, mandatory: { status: "unknown" }, state: { tool: "pwsh" }, session };
+const tightConfig = { ...base.config, timeoutMs: 30 };
 const model = (text, finish = "stop") => ({ async *stream() { yield { type: "text-delta", text }; yield { type: "finish", reason: { kind: finish } }; } });
 
 test("fallback 四策略只处理软审核，mandatory在全部允许下仍拒绝", async () => {
@@ -38,7 +44,7 @@ test("fallback无工具调用权限，严格完整JSON才能放行", async () =>
 test("fallback缺模型、异常与不遵守signal的超时都失败关闭", async () => {
   assert.equal((await reviewWithFallback(base)).kind, "deny");
   assert.equal((await reviewWithFallback({ ...base, llm: { async *stream() { throw new Error("fixture"); } } })).kind, "deny");
-  const result = await reviewWithFallback({ ...base, llm: { async *stream() { await new Promise(() => {}); } } });
+  const result = await reviewWithFallback({ ...base, config: tightConfig, llm: { async *stream() { await new Promise(() => {}); } } });
   assert.equal(result.kind, "deny");
 });
 
@@ -114,7 +120,7 @@ test("fallback输出上限缺finish非法JSON和schema及非stop有固定分类"
 
 test("fallback超时与调用者取消有固定reason且绝不放行", async () => {
   const hanging = { async *stream() { await new Promise(() => {}); } };
-  const timeout = await reviewWithFallback({ ...base, llm: hanging });
+  const timeout = await reviewWithFallback({ ...base, config: tightConfig, llm: hanging });
   assert.equal(timeout.kind, "deny");
   assert.equal(timeout.reason, "review-timeout");
   assert.deepEqual(timeout.failure, { stage: "deadline", code: "TIMEOUT", httpStatus: null, finishReason: null });
