@@ -330,3 +330,18 @@ test("an unknown or already-settled ticket keeps the fixed already-settled 404 b
   assert.equal(replay.status, 404);
   assert.deepEqual(await replay.json(), { error: "unknown request or action" });
 });
+
+test("the late-answer window ages out, then falls back to the settled-404 body", async () => {
+  // 410 只在有界窗口内成立。这条钉住窗口真的会按时间收缩——曾经因为直接对
+  // 记录对象做 `now() - record` 得到 NaN，NaN > ttlMs 恒假，窗口永不老化。
+  let clock = 1000;
+  const queue = createConsentQueue({ ttlMs: 10, now: () => clock });
+  const ticket = ownTicket(queue, "session-aged");
+  const route = inbox(queue, createAllowlistStore());
+  clock += 100; // 越过票据 TTL，进入过期窗口
+  assert.equal((await route({ id: ticket.id, action: "approve" })).status, 410);
+  clock += 10_000; // 越过窗口自身的 ttlMs
+  const aged = await route({ id: ticket.id, action: "approve" });
+  assert.equal(aged.status, 404, "the late window is bounded, not permanent");
+  assert.deepEqual(await aged.json(), { error: "unknown request or action" });
+});
