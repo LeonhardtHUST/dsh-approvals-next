@@ -1,4 +1,4 @@
-# 统一 validator（三个出口接入）
+# 统一 validator（五个出口接入）
 
 依据计划 §22 / X07「所有早退分支经过适用授权/对象复验」。
 
@@ -40,7 +40,7 @@ isChildCaller() || (shellApproval && currentApprovalCwd(exec) !== cwd)  → deny
 
 ## 另外两个提前放行出口的校验器
 
-同样是「谓词搬进模块、调用点只留一次 `validate`」，两个出口各一个工厂，参数传**原始值**，比较留在模块里。
+同样是「谓词搬进模块、调用点只留一次 `validate`」，每个出口一个工厂，参数传**原始值**，比较留在模块里。
 
 ### `verified-local-operation-defer-to-host` → `createVerifiedLocalValidator()`
 
@@ -91,10 +91,57 @@ enforcingPolicy && pointMode === "enforce" && context.approvalAvailable === fals
 - validator 会跑完全部 check 而不是短路，但每个 check 只读一个普通字段，无可观察差异；
 - 失败码不上屏，也不改变拒绝理由——这两个出口本来就没有「拒绝」分支。
 
+## 再接入两个出口（本轮后 5/15）
+
+同样是「谓词搬进模块、调用点只留一次 `validate`」：调用点传原始操作数，比较留在模块里，`reason` 文案与出口先后顺序不变。至此 15 个提前放行/早退出口中已接入 **5 个**，剩余 **10 个**。
+
+### `safe-local-operation-host-sandbox` → `createSafeLocalSandboxValidator()`
+
+原内联谓词（listener 中「`never` 下的安全写不再问模型」分支）：
+
+```
+pointMode === "enforce"
+  && config.guardPolicyMode !== "observe"
+  && context.approvalAvailable === false
+  && mandatory.status === "safe"
+  && effect.kind === "write_workspace"
+  && effect.canonical === "inside"
+```
+
+稳定 id（`SAFE_LOCAL_SANDBOX_CHECK_IDS`，按求值顺序）：
+
+| id | 通过条件 | 失败码（仅审计） |
+| --- | --- | --- |
+| `point-mode-enforce` | `pointMode === "enforce"` | `point-mode-not-enforce` |
+| `policy-not-observe` | `policyMode !== "observe"` | `policy-observe` |
+| `approval-unavailable` | `approvalAvailable === false` | `approval-channel-available` |
+| `mandatory-safe` | `mandatoryStatus === "safe"` | `mandatory-not-safe` |
+| `workspace-write-effect` | `effectKind === "write_workspace"` | `effect-not-workspace-write` |
+| `canonical-inside` | `canonical === "inside"` | `canonical-not-inside` |
+
+调用点传 `{ pointMode, policyMode, approvalAvailable, mandatoryStatus, effectKind, canonical }`（`policyMode` 取 `config.guardPolicyMode`）。
+
+注意 `policy-not-observe` 与其他门不同：它必须保留原来的**否定比较**，只拒绝 `"observe"` 这一个字符串，因此 `undefined` 也会通过——这与内联写法逐字等价，不是漏传放行；真正来自配置的 `guardPolicyMode` 不会缺失。`approval-unavailable` 则是严格布尔，只有显式 `false` 通过，`undefined` / `"unknown"` 一律拒绝。
+
+### `outside-workspace-defer-to-host` → `createOutsideWorkspaceValidator()`
+
+原出口只有一句 `if (deferOutsideWorkspace) return finish(...)`；`deferOutsideWorkspace` 由 listener 上游按纯布尔计算（`config.guardDeferOutsideWorkspace !== false && …`）。
+
+稳定 id（`OUTSIDE_WORKSPACE_CHECK_IDS`，按求值顺序）：`defer-outside-workspace`。通过条件为 `deferOutsideWorkspace === true`，失败码 `outside-workspace-not-deferred`。
+
+这里比原写法**更严格**：`if (flag)` 在旧代码里会接受任何 truthy 值，而 validator 只接受布尔 `true`，`1` / `"true"` / `{}` 等一律拒绝。上游当前恒为布尔，所以线上可观察行为不变；严格比较只是保证将来上游若漏算成非布尔时 fail-closed，不会意外放宽。
+
+### 补充等价性
+
+- 两个谓词仍然是纯合取、无副作用，`return` 后的分支不受影响；
+- 出口先后顺序未动（允许列表 → 外工作区 → mandatory deny → requires_approval → 有界删除 → verified-local → safe-local-sandbox → 模型审查）；
+- `kind`/`reason` 文案逐字未改（`outside-workspace-defer-to-host` / `safe-local-operation-host-sandbox`），失败码仅用于内部审计；
+- validator 会跑完全部 check 而非短路，但每个 check 只读一个普通字段/布尔，无可观察差异。
+
 ## 明确未覆盖
 
-- 其余 12 个出口仍是各自内联判断，尚未接入统一校验；本切片只覆盖上述三个出口。
+- 其余 10 个出口仍是各自内联判断，尚未接入统一校验；本切片只覆盖上述五个出口（5/15，余 10）。
 - 未接认证、未接 Provider/Binding 契约、未接 Host 权限；validator **不**替代宿主最终判定。
 - 没有跨分支的失败码聚合视图，也没有为失败码补 UI 文案。
 
-[定向测试](../../test/guard-unified-validator.test.js) 19 条，覆盖通过/失败/顺序/抛错/非法返回/空配置/非法 check/冻结/快照，以及三个出口校验器的 id 列表、单条件失败与缺字段拒绝。
+[定向测试](../../test/guard-unified-validator.test.js) 23 条，覆盖通过/失败/顺序/抛错/非法返回/空配置/非法 check/冻结/快照，以及五个出口校验器的 id 列表、单条件失败与缺字段拒绝。

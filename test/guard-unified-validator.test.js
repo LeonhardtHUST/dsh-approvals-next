@@ -3,8 +3,12 @@ import test from "node:test";
 import { createUnifiedValidator } from "../lib/guard/unified-validator.js";
 import {
   createBoundedDestructiveValidator,
+  createOutsideWorkspaceValidator,
+  createSafeLocalSandboxValidator,
   createVerifiedLocalValidator,
   BOUNDED_DESTRUCTIVE_CHECK_IDS,
+  OUTSIDE_WORKSPACE_CHECK_IDS,
+  SAFE_LOCAL_SANDBOX_CHECK_IDS,
   VERIFIED_LOCAL_CHECK_IDS,
 } from "../lib/guard/unified-validator.js";
 
@@ -298,4 +302,77 @@ test("the bounded-destructive validator refuses missing or ambiguous booleans", 
     enforcingPolicy: true, pointMode: "enforce", approvalAvailable: undefined,
     mandatoryStatus: "safe", effectKind: "destructive", exemptionKind: "bounded-local-destructive",
   }).failures.map(f => f.id), ["approval-unavailable"]);
+});
+
+const SAFE_LOCAL_PASSING = {
+  pointMode: "enforce",
+  policyMode: "enforce",
+  approvalAvailable: false,
+  mandatoryStatus: "safe",
+  effectKind: "write_workspace",
+  canonical: "inside",
+};
+
+test("the safe-local-sandbox validator passes the full predicate and freezes its ids", () => {
+  const validator = createSafeLocalSandboxValidator();
+  assert.deepEqual([...SAFE_LOCAL_SANDBOX_CHECK_IDS], [
+    "point-mode-enforce", "policy-not-observe", "approval-unavailable",
+    "mandatory-safe", "workspace-write-effect", "canonical-inside",
+  ]);
+  assert.equal(Object.isFrozen(SAFE_LOCAL_SANDBOX_CHECK_IDS), true);
+  assert.deepEqual(validator.validate({ ...SAFE_LOCAL_PASSING }), { ok: true, failures: [] });
+});
+
+test("the safe-local-sandbox validator refuses each single unmet condition", () => {
+  const validator = createSafeLocalSandboxValidator();
+  const cases = [
+    ["point-mode-enforce", { pointMode: "observe" }, "point-mode-not-enforce"],
+    ["policy-not-observe", { policyMode: "observe" }, "policy-observe"],
+    ["approval-unavailable", { approvalAvailable: true }, "approval-channel-available"],
+    ["mandatory-safe", { mandatoryStatus: "requires_approval" }, "mandatory-not-safe"],
+    ["workspace-write-effect", { effectKind: "destructive" }, "effect-not-workspace-write"],
+    ["canonical-inside", { canonical: "outside" }, "canonical-not-inside"],
+  ];
+
+  for (const [id, patch, code] of cases) {
+    assert.deepEqual(validator.validate({ ...SAFE_LOCAL_PASSING, ...patch }),
+      { ok: false, failures: [{ id, code }] }, id);
+  }
+});
+
+test("the safe-local-sandbox validator refuses missing fields instead of passing", () => {
+  const validator = createSafeLocalSandboxValidator();
+  assert.deepEqual(validator.validate({}).failures.map(f => f.id), [
+    "point-mode-enforce", "approval-unavailable", "mandatory-safe",
+    "workspace-write-effect", "canonical-inside",
+  ], "every missing gate refuses; only the negated policy gate is absent");
+  assert.deepEqual(validator.validate({ ...SAFE_LOCAL_PASSING, approvalAvailable: undefined }).failures,
+    [{ id: "approval-unavailable", code: "approval-channel-available" }],
+    "a missing boolean channel flag refuses, never passes");
+  assert.deepEqual(validator.validate({ ...SAFE_LOCAL_PASSING, canonical: undefined }).failures,
+    [{ id: "canonical-inside", code: "canonical-not-inside" }]);
+  assert.deepEqual(validator.validate({ ...SAFE_LOCAL_PASSING, mandatoryStatus: undefined }).failures,
+    [{ id: "mandatory-safe", code: "mandatory-not-safe" }]);
+  // The policy gate is a faithful negation, not an equality: the inline
+  // predicate was `guardPolicyMode !== "observe"`, which also admitted undefined.
+  assert.deepEqual(validator.validate({ ...SAFE_LOCAL_PASSING, policyMode: undefined }),
+    { ok: true, failures: [] });
+  assert.deepEqual(validator.validate({ ...SAFE_LOCAL_PASSING, policyMode: "enforce" }).ok, true);
+  assert.deepEqual(validator.validate({ ...SAFE_LOCAL_PASSING, policyMode: null }).failures, []);
+});
+
+test("the outside-workspace validator requires the explicit boolean true", () => {
+  const validator = createOutsideWorkspaceValidator();
+  assert.deepEqual([...OUTSIDE_WORKSPACE_CHECK_IDS], ["defer-outside-workspace"]);
+  assert.equal(Object.isFrozen(OUTSIDE_WORKSPACE_CHECK_IDS), true);
+  assert.deepEqual(validator.validate({ deferOutsideWorkspace: true }), { ok: true, failures: [] });
+  for (const value of [false, undefined, null, 1, 0, "true", "yes", {}, []]) {
+    assert.deepEqual(validator.validate({ deferOutsideWorkspace: value }), {
+      ok: false,
+      failures: [{ id: "defer-outside-workspace", code: "outside-workspace-not-deferred" }],
+    }, String(value));
+  }
+  assert.deepEqual(validator.validate({}).failures,
+    [{ id: "defer-outside-workspace", code: "outside-workspace-not-deferred" }],
+    "a missing flag refuses");
 });
