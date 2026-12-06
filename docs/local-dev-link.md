@@ -6,16 +6,16 @@
 
 ## 做法
 
-以本仓库路径 `<本仓库路径>` 为例，profile 里 `node_modules/@leonhardthust/dsh-decision-engine` 用软链指向本仓库：
+以本仓库路径 `<本仓库路径>` 为例，profile 里 `node_modules/dsh-approvals-next` 用软链指向本仓库：
 
 ```
-~/.dsh/profiles/desktop/node_modules/@leonhardthust/dsh-decision-engine -> <本仓库路径>
+~/.dsh/profiles/desktop/node_modules/dsh-approvals-next -> <本仓库路径>
 ```
 
 profile 的 `package.json` 里对应声明是 `link:` 形式：
 
 ```json
-"@leonhardthust/dsh-decision-engine": "link:<本仓库路径>"
+"dsh-approvals-next": "link:<本仓库路径>"
 ```
 
 **为什么不能只是手动建软链**：profile 用 pnpm 管理（`nodeLinker: hoisted`），

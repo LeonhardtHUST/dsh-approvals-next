@@ -1,6 +1,6 @@
 # npm 发布
 
-发布目标：`@leonhardthust/dsh-decision-engine`，本次发布版本 `1.19.0`，公开包。
+发布目标：`dsh-approvals-next`，本次发布版本 `1.19.0`，公开包。
 
 本分支基于 `zuosus/dsh-decision-engine` 的 MIT 代码，保留原作者与许可证；npm scope、源码仓库、bundle 引用和浏览器主模块 / charts chunk 标识已同步为本分支身份。内部 API、样式标识和用户数据目录保留旧名称以兼容已有配置。不要同时启用原包与本 scoped fork，它们提供相同的服务与页面。
 
@@ -47,11 +47,11 @@
 $env:HTTP_PROXY = "http://localhost:7897"
 $env:HTTPS_PROXY = "http://localhost:7897"
 $env:npm_config_cache = Join-Path (Get-Location) "release-artifacts/npm-cache"
-npm trust github @leonhardthust/dsh-decision-engine --file publish.yml --repository LeonhardtHUST/dsh-decision-engine --allow-publish --registry "https://registry.npmjs.org/" --yes
+npm trust github dsh-approvals-next --file publish.yml --repository LeonhardtHUST/dsh-approvals-next --allow-publish --registry "https://registry.npmjs.org/" --yes
 ```
 
 - 该命令登记 owner/repo/workflow 三元组；同一关系重复登记只是覆盖，不需要先 `revoke`。它不接受把 `--cache` 当位置参数，缓存只用进程环境变量 `npm_config_cache` 指定；registry 始终显式写 npmjs 官方地址。
-- 回读用 `npm trust list @leonhardthust/dsh-decision-engine`，但 **list 与 create 一样会触发 OTP 挑战**。非交互环境返回 `EOTP` 属预期：此时登记状态无法从命令行独立核验，只能查看 npm 包设置页的 publishing access，或观察下一次 OIDC 发布的结果。不要为回读反复重发挑战，不要打开 CLI 打印的 `doneUrl`，也不要把挑战换回的 token 读取、复制或落盘。
+- 回读用 `npm trust list dsh-approvals-next`，但 **list 与 create 一样会触发 OTP 挑战**。非交互环境返回 `EOTP` 属预期：此时登记状态无法从命令行独立核验，只能查看 npm 包设置页的 publishing access，或观察下一次 OIDC 发布的结果。不要为回读反复重发挑战，不要打开 CLI 打印的 `doneUrl`，也不要把挑战换回的 token 读取、复制或落盘。
 - 登记后不要再配置长期 `NPM_TOKEN` 发布路径；若需回退，改用下文的手动发布，不要在工作流里重新注入长期 token。
 - 认证直接调用原生 npm，不经过 `vp pm login` 的参数透传；已观察到该透传把 registry 错误解析成 `https` 后回落到镜像。仓库依赖与验证任务继续由 vp 管理。CLI 必须显示 npmjs 官方 registry；出现 npmmirror 等镜像时立即取消。代理变量只在本次进程内生效。不要把 npm token 贴到聊天、提交到源码或打印到 CI 日志。网页登录和二次验证由用户完成。
 - 工作流要求 runner 自带的 npm CLI 支持 trusted publishing（最低 npm 11.5.1；管理登记命令已核对本机 npm 11.20.0）；OIDC 发布必须带 `--provenance`。
@@ -85,17 +85,17 @@ vp run verify:release
 
 ```powershell
 npm publish ./release-artifacts/npm-1.16.6/leonhardthust-dsh-decision-engine-1.16.6.tgz --registry "https://registry.npmjs.org/" --access public --tag latest
-npm view @leonhardthust/dsh-decision-engine version --registry "https://registry.npmjs.org/" --json
+npm view dsh-approvals-next version --registry "https://registry.npmjs.org/" --json
 ```
 
 本地发布不伪造 GitHub provenance；在 GitHub Actions 中由工作流增加 `--provenance`。发布操作不可覆盖已存在的同版本；已发布版本的后续提交会跳过发布。若升版后的 CI 失败，修复代码并推送 main 会自动重试仍未发布的版本，无需再升版或手动触发。npmjs 查询错误会停止，不能把网络或权限错误当成未发布。自动检测不自动修改版本或源码。
 
 ## 安装
 
-DSH 插件管理中使用 `@leonhardthust/dsh-decision-engine` 或指定 `@leonhardthust/dsh-decision-engine@1.16.6`。也可以用 CLI 装进指定 profile（`--profile` 在当前 `dsh plugin` 里是必填项，命令会同时把包登进该 profile 的 `dsh.profile.bundles`）：
+DSH 插件管理中使用 `dsh-approvals-next` 或指定 `dsh-approvals-next@1.16.6`。也可以用 CLI 装进指定 profile（`--profile` 在当前 `dsh plugin` 里是必填项，命令会同时把包登进该 profile 的 `dsh.profile.bundles`）：
 
 ```bash
-dsh plugin --profile web add @leonhardthust/dsh-decision-engine
+dsh plugin --profile web add dsh-approvals-next
 ```
 
 安装和启用是另外的用户动作，发布工作流不会修改本机 DSH profile。

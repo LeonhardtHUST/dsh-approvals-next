@@ -1,8 +1,8 @@
-# dsh-decision-engine
+# dsh-approvals-next
 
 面向 DeepSeek Harness 的决策层插件。主模型调用工具、路由模型、分派任务、派生 subagent 或继续轮次前，插件可以先调用一个决策模型做结构化判断。内置免费决策模型，全新安装默认开启，开箱即可用。
 
-本仓库发布的 npm 包是 `@leonhardthust/dsh-decision-engine`，基于 [zuosus/dsh-decision-engine](https://github.com/zuosus/dsh-decision-engine) 的 MIT 代码。不要同时启用上游原包和本分支。
+本仓库发布的 npm 包是 `dsh-approvals-next`，基于 [zuosus/dsh-decision-engine](https://github.com/zuosus/dsh-decision-engine) 的 MIT 代码。不要同时启用上游原包和本分支。
 
 ## Quick Start（快速开始）
 
@@ -11,22 +11,22 @@
 在 DeepSeek Harness 的插件管理器中安装：
 
 ```text
-@leonhardthust/dsh-decision-engine
+dsh-approvals-next
 ```
 
 也可以指定版本：
 
 ```text
-@leonhardthust/dsh-decision-engine@1.17.0
+dsh-approvals-next@1.17.0
 ```
 
 或者用 DSH CLI 直接装进指定 profile（把 `web` 换成你自己的 profile 名；profile 不存在时会按官方模板初始化）：
 
 ```bash
-dsh plugin --profile web add @leonhardthust/dsh-decision-engine
+dsh plugin --profile web add dsh-approvals-next
 
 # 指定版本
-dsh plugin --profile web add @leonhardthust/dsh-decision-engine@1.17.0
+dsh plugin --profile web add dsh-approvals-next@1.17.0
 ```
 
 当前版本的 `dsh plugin` 必须带 `--profile`（`dsh --version` 可查；无 profile 会直接报 `error: required option '--profile <name>' not specified`）。命令装完依赖会同时把插件登记进该 profile 的 `dsh.profile.bundles`，等同于在插件管理器里启用；装好后重启对应 DSH 实例才会加载新插件。

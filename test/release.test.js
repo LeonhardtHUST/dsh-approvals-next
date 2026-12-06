@@ -3,11 +3,11 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { gzipSync } from "node:zlib";
 import { verifyRelease } from "../scripts/verify-release.mjs";
-import { compareVersions, publicationPlan, registryPublicationPlan, officialRegistryPlan } from "../scripts/detect-release.mjs";
+import { LEGACY_NAME, PACKAGE_NAME, compareVersions, publicationPlan, registryPublicationPlan, officialRegistryPlan } from "../scripts/detect-release.mjs";
 import { readPackageArchive, verifyPackageFiles } from "../scripts/verify-package.mjs";
 
 const manifest = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
-const environment = { GITHUB_ACTIONS: "true", GITHUB_REPOSITORY: "LeonhardtHUST/dsh-decision-engine", GITHUB_EVENT_NAME: "push", GITHUB_REF: "refs/heads/main", RELEASE_VERSION: manifest.version, PREVIOUS_VERSION: "0.0.0", NPM_DIST_TAG: "latest" };
+const environment = { GITHUB_ACTIONS: "true", GITHUB_REPOSITORY: "LeonhardtHUST/dsh-approvals-next", GITHUB_EVENT_NAME: "push", GITHUB_REF: "refs/heads/main", RELEASE_VERSION: manifest.version, PREVIOUS_VERSION: "0.0.0", NPM_DIST_TAG: "latest" };
 
 function archive(name = "package/package.json", type = "0", content = "{}") {
   const header = Buffer.alloc(512);
@@ -22,7 +22,7 @@ function archive(name = "package/package.json", type = "0", content = "{}") {
 }
 
 test("发布身份、公开scope、仓库和版本tag一致", () => {
-  assert.equal(verifyRelease(manifest, environment).name, "@leonhardthust/dsh-decision-engine");
+  assert.equal(verifyRelease(manifest, environment).name, "dsh-approvals-next");
   for (const changed of [{ name: "dsh-decision-engine" }, { publishConfig: { access: "restricted" } }, { repository: { url: "git+https://github.com/zuosus/dsh-decision-engine.git" } }]) {
     assert.throws(() => verifyRelease({ ...manifest, ...changed }, environment));
   }
@@ -59,6 +59,39 @@ test("CI失败后修复提交会自动重试未发布版本，已上传版本跳
   assert.equal(registryPublicationPlan(plan, latest, false).reason, "retry-unpublished-version");
   assert.equal(registryPublicationPlan(plan, latest, false).changed, true);
   assert.equal(registryPublicationPlan(plan, { ...latest, version: manifest.version }, true).changed, false);
+  assert.throws(() => registryPublicationPlan(plan, { ...latest, version: "999.0.0" }, false));
+});
+
+test("旧 scoped 名到新包名的改名提交只迁移身份，不触发发布", () => {
+  const legacy = { ...manifest, name: LEGACY_NAME };
+  assert.deepEqual(publicationPlan(legacy, manifest), { changed: false, reason: "package-identity-changed", previousVersion: manifest.version, version: manifest.version, distTag: "latest" });
+  // 同一次改名后再升版也仍是身份迁移：发布必须由后续已升版的正常提交触发。
+  assert.equal(publicationPlan(legacy, { ...manifest, version: "1.19.1" }).reason, "package-identity-changed");
+  assert.equal(publicationPlan(legacy, { ...manifest, version: "1.19.1" }).changed, false);
+  assert.equal(publicationPlan({ ...legacy, version: "1.18.0" }, { ...manifest, version: "2.0.0-rc.1" }).distTag, "next");
+  // 改名提交允许多种前序事实（含更低版本），不得按 rollback 抛错。
+  assert.doesNotThrow(() => publicationPlan({ ...legacy, version: "2.0.0" }, { ...manifest, version: "1.19.0" }));
+  assert.throws(() => publicationPlan(legacy, { ...manifest, name: "unrelated-package" }), /Current package identity/);
+});
+
+test("身份迁移计划不查询 npm registry", async () => {
+  const plan = publicationPlan({ ...manifest, name: LEGACY_NAME }, manifest);
+  let calls = 0;
+  const fetchFn = async () => {
+    calls += 1;
+    throw new Error("registry must not be queried during package identity transition");
+  };
+  assert.equal(await officialRegistryPlan(plan, fetchFn), plan);
+  assert.equal(calls, 0);
+});
+
+test("身份迁移不放松其它发布约束：无关前名、未升版与失败重试流程保持", () => {
+  assert.throws(() => publicationPlan({ ...manifest, name: "unrelated-package" }, manifest), /Previous package identity/);
+  assert.equal(publicationPlan(manifest, { ...manifest, description: "metadata only" }).changed, false);
+  const plan = publicationPlan(manifest, manifest);
+  const latest = { name: PACKAGE_NAME, version: "1.9.1" };
+  assert.equal(registryPublicationPlan(plan, latest, false).reason, "retry-unpublished-version");
+  assert.equal(registryPublicationPlan(plan, latest, false).changed, true);
   assert.throws(() => registryPublicationPlan(plan, { ...latest, version: "999.0.0" }, false));
 });
 

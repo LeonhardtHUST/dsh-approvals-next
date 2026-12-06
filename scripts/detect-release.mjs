@@ -33,28 +33,43 @@ export function compareVersions(left, right) {
   return 0;
 }
 
+export const PACKAGE_NAME = "dsh-approvals-next";
+export const LEGACY_NAME = "@leonhardthust/dsh-decision-engine";
+
 export function publicationPlan(previous, current) {
-  const expectedName = "@leonhardthust/dsh-decision-engine";
-  assert.equal(previous?.name, expectedName, "Previous package identity does not match");
-  assert.equal(current?.name, expectedName, "Current package identity does not match");
+  assert.ok(previous?.name === PACKAGE_NAME || previous?.name === LEGACY_NAME, "Previous package identity does not match");
+  assert.equal(current?.name, PACKAGE_NAME, "Current package identity does not match");
+  const distTag = current.version.includes("-") ? "next" : "latest";
+  if (previous.name === LEGACY_NAME) {
+    // The rename commit itself moves from the old scoped name to the new package without
+    // changing the version. It migrates identity only: never publish, never treat a lower
+    // version as a rollback. compareVersions still validates both versions so a malformed
+    // value cannot be injected into GITHUB_OUTPUT.
+    compareVersions(previous.version, current.version);
+    return { changed: false, reason: "package-identity-changed", previousVersion: previous.version, version: current.version, distTag };
+  }
   const comparison = compareVersions(current.version, previous.version);
   assert.ok(comparison >= 0, "Version rollback cannot trigger a publication");
-  return { changed: comparison > 0, previousVersion: previous.version, version: current.version, distTag: current.version.includes("-") ? "next" : "latest" };
+  return { changed: comparison > 0, previousVersion: previous.version, version: current.version, distTag };
 }
 
 export function registryPublicationPlan(plan, latest, exists) {
-  assert.equal(latest?.name, "@leonhardthust/dsh-decision-engine", "Unexpected npmjs package identity");
+  assert.equal(latest?.name, PACKAGE_NAME, "Unexpected npmjs package identity");
   if (exists) return { ...plan, changed: false, reason: "already-published" };
   assert.ok(compareVersions(plan.version, latest.version) > 0, "Unpublished versions must be newer than npmjs latest");
   return { ...plan, changed: true, previousVersion: latest.version, reason: plan.changed ? "version-increase" : "retry-unpublished-version" };
 }
 
 export async function officialRegistryPlan(plan, fetchFn = fetch) {
-  const base = "https://registry.npmjs.org/@leonhardthust%2fdsh-decision-engine";
+  // The rename-only push runs before the new package exists on npmjs; its latest lookup
+  // would 404 and fail the release detection. Identity migration never publishes, so it
+  // must not query the registry at all.
+  if (plan.reason === "package-identity-changed") return plan;
+  const base = `https://registry.npmjs.org/${PACKAGE_NAME}`;
   const response = await fetchFn(`${base}/${encodeURIComponent(plan.version)}`, { signal: AbortSignal.timeout(20000) });
   if (response.ok) {
     const published = await response.json();
-    assert.equal(published.name, "@leonhardthust/dsh-decision-engine");
+    assert.equal(published.name, PACKAGE_NAME);
     assert.equal(published.version, plan.version);
     return { ...plan, changed: false, reason: "already-published" };
   }

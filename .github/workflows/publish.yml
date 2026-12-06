@@ -13,7 +13,7 @@ concurrency:
 
 jobs:
   detect:
-    if: github.repository == 'LeonhardtHUST/dsh-decision-engine'
+    if: github.repository == 'LeonhardtHUST/dsh-approvals-next'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
@@ -44,7 +44,7 @@ jobs:
 
   publish:
     needs: [detect, verify]
-    if: needs.detect.outputs.changed == 'true' && github.repository == 'LeonhardtHUST/dsh-decision-engine'
+    if: needs.detect.outputs.changed == 'true' && github.repository == 'LeonhardtHUST/dsh-approvals-next'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
