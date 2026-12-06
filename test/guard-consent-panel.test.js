@@ -286,7 +286,9 @@ test("same-signature child calls have independent live tickets", async () => {
     assert.deepEqual(queue.list(root.id).map(({ id }) => id), [second.id]);
     time = second.expiresAt;
     assert.deepEqual(queue.list(root.id), []);
-    assert.equal((await fetch(root.id, { id: second.id, action: "approve" })).status, 404);
+    // 过期票答 410（来晚了），而不是 404 那个「已结算」固定错误体——后者会让调用方
+    // 以为这张票被别人批准过。
+    assert.equal((await fetch(root.id, { id: second.id, action: "approve" })).status, 410);
     assert.deepEqual(await second.settled, { status: "timed-out" });
   } finally { queue.dispose(); }
 });
@@ -306,4 +308,19 @@ test("global browser view forwards exact feedback once and cannot settle compati
     assert.deepEqual(await ticket.settled, { status: "decided", action: "return", feedback });
     assert.equal((await fetch(undefined, { id: ticket.id, action: "return", feedback })).status, 404);
   } finally { queue.dispose(); }
+});
+
+test("an expired live ticket answers 410 instead of the settled-404 body", async () => {
+  // 往返的是同一件事：过期票已经被移出队列，若答固定 404 体，调用方会以为有人批过了。
+  let mono = 1000;
+  const queue = createConsentQueue({ ttlMs: 25, monotonicNow: () => mono });
+  const ticket = queue.open({ sessionId: "fixture-own", tool: fixtureTool, signature: "synthetic" }, { timeoutMs: 100 });
+  mono += 1000; // 越过 waiter 的 deadline
+  const fetch = panel(queue, createAllowlistStore());
+  const late = await fetch("fixture-own", { id: ticket.id, action: "approve" });
+  assert.equal(late.status, 410);
+  assert.deepEqual(await late.json(), { error: "ticket expired" });
+  const unknown = await fetch("fixture-own", { id: "never-existed", action: "approve" });
+  assert.equal(unknown.status, 404);
+  assert.deepEqual(await unknown.json(), { error: "unknown request or action" });
 });

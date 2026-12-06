@@ -303,3 +303,30 @@ for (const selected of ["acknowledge", "stop"]) {
     assert.equal(survey, selected === "acknowledge" ? "acknowledged" : "stopped");
   });
 }
+
+test("a ticket that expired before settlement answers 410, never the settled-404 body", async () => {
+  let clock = 1000;
+  const queue = createConsentQueue({ ttlMs: 10, now: () => clock });
+  const ticket = ownTicket(queue, "session-late");
+  clock += 100; // 越过 TTL，票据先被 prune 掉
+  const response = await inbox(queue, createAllowlistStore())({ id: ticket.id, action: "approve" });
+  assert.equal(response.status, 410, "an expired ticket is a late decision, not an unknown one");
+  assert.deepEqual(await response.json(), { error: "ticket expired" });
+  assert.equal(queue.decision(ticket.id), undefined, "an expired ticket is never recorded as approved");
+});
+
+test("an unknown or already-settled ticket keeps the fixed already-settled 404 body", async () => {
+  // Notifier 客户端按这个固定错误体判「别人已处理」，410 绝不能复用它。
+  const queue = createConsentQueue();
+  const route = inbox(queue, createAllowlistStore());
+  for (const id of ["never-existed"]) {
+    const response = await route({ id, action: "approve" });
+    assert.equal(response.status, 404);
+    assert.deepEqual(await response.json(), { error: "unknown request or action" });
+  }
+  const ticket = ownTicket(queue, "session-settled");
+  assert.equal((await route({ id: ticket.id, action: "approve" })).status, 200);
+  const replay = await route({ id: ticket.id, action: "approve" });
+  assert.equal(replay.status, 404);
+  assert.deepEqual(await replay.json(), { error: "unknown request or action" });
+});
