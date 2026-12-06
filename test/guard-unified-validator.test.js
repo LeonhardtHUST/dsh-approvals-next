@@ -3,10 +3,14 @@ import test from "node:test";
 import { createUnifiedValidator } from "../lib/guard/unified-validator.js";
 import {
   createBoundedDestructiveValidator,
+  createMandatoryApprovalValidator,
+  createMandatoryDenyValidator,
   createOutsideWorkspaceValidator,
   createSafeLocalSandboxValidator,
   createVerifiedLocalValidator,
   BOUNDED_DESTRUCTIVE_CHECK_IDS,
+  MANDATORY_APPROVAL_CHECK_IDS,
+  MANDATORY_DENY_CHECK_IDS,
   OUTSIDE_WORKSPACE_CHECK_IDS,
   SAFE_LOCAL_SANDBOX_CHECK_IDS,
   VERIFIED_LOCAL_CHECK_IDS,
@@ -375,4 +379,99 @@ test("the outside-workspace validator requires the explicit boolean true", () =>
   assert.deepEqual(validator.validate({}).failures,
     [{ id: "defer-outside-workspace", code: "outside-workspace-not-deferred" }],
     "a missing flag refuses");
+});
+
+test("the mandatory-deny validator passes only the enforcing deny gate", () => {
+  const validator = createMandatoryDenyValidator();
+  assert.deepEqual([...MANDATORY_DENY_CHECK_IDS], ["policy-enforcing", "mandatory-deny"]);
+  assert.equal(Object.isFrozen(MANDATORY_DENY_CHECK_IDS), true);
+  assert.deepEqual(validator.validate({ enforcingPolicy: true, mandatoryStatus: "deny" }),
+    { ok: true, failures: [] });
+});
+
+test("the mandatory-deny validator refuses a policy flag that is not the boolean true", () => {
+  const validator = createMandatoryDenyValidator();
+  for (const value of [false, undefined, null, 1, 0, "true", "yes", {}, []]) {
+    assert.deepEqual(validator.validate({ enforcingPolicy: value, mandatoryStatus: "deny" }), {
+      ok: false,
+      failures: [{ id: "policy-enforcing", code: "policy-not-enforcing" }],
+    }, String(value));
+  }
+});
+
+test("the mandatory-deny validator refuses a status that is not deny", () => {
+  const validator = createMandatoryDenyValidator();
+  for (const status of ["requires_approval", "safe", "unknown", "DENY", "", null, undefined]) {
+    assert.deepEqual(validator.validate({ enforcingPolicy: true, mandatoryStatus: status }), {
+      ok: false,
+      failures: [{ id: "mandatory-deny", code: "mandatory-not-deny" }],
+    }, String(status));
+  }
+});
+
+test("the mandatory-deny validator refuses missing fields in id order", () => {
+  const validator = createMandatoryDenyValidator();
+  assert.deepEqual(validator.validate({}), {
+    ok: false,
+    failures: [
+      { id: "policy-enforcing", code: "policy-not-enforcing" },
+      { id: "mandatory-deny", code: "mandatory-not-deny" },
+    ],
+  }, "no input at all refuses both gates, never passes");
+  assert.deepEqual(validator.validate({ mandatoryStatus: "deny" }).failures,
+    [{ id: "policy-enforcing", code: "policy-not-enforcing" }]);
+  assert.deepEqual(validator.validate({ enforcingPolicy: true }).failures,
+    [{ id: "mandatory-deny", code: "mandatory-not-deny" }]);
+  const undef = validator.validate(undefined);
+  assert.equal(undef.ok, false);
+  assert.deepEqual(undef.failures.map(f => f.code), ["check_threw", "check_threw"]);
+});
+
+test("the mandatory-approval validator passes only the enforcing requires_approval gate", () => {
+  const validator = createMandatoryApprovalValidator();
+  assert.deepEqual([...MANDATORY_APPROVAL_CHECK_IDS], ["policy-enforcing", "mandatory-requires-approval"]);
+  assert.equal(Object.isFrozen(MANDATORY_APPROVAL_CHECK_IDS), true);
+  assert.deepEqual(validator.validate({ enforcingPolicy: true, mandatoryStatus: "requires_approval" }),
+    { ok: true, failures: [] });
+});
+
+test("the mandatory-approval validator refuses a policy flag that is not the boolean true", () => {
+  const validator = createMandatoryApprovalValidator();
+  for (const value of [false, undefined, null, 1, 0, "true", "yes", {}, []]) {
+    assert.deepEqual(validator.validate({ enforcingPolicy: value, mandatoryStatus: "requires_approval" }), {
+      ok: false,
+      failures: [{ id: "policy-enforcing", code: "policy-not-enforcing" }],
+    }, String(value));
+  }
+});
+
+test("the mandatory-approval validator refuses a status that is not requires_approval", () => {
+  const validator = createMandatoryApprovalValidator();
+  for (const status of ["deny", "safe", "unknown", "REQUIRES_APPROVAL", "", null, undefined]) {
+    assert.deepEqual(validator.validate({ enforcingPolicy: true, mandatoryStatus: status }), {
+      ok: false,
+      failures: [{ id: "mandatory-requires-approval", code: "mandatory-not-requires-approval" }],
+    }, String(status));
+  }
+});
+
+test("the mandatory-approval validator refuses missing fields in id order", () => {
+  const validator = createMandatoryApprovalValidator();
+  assert.deepEqual(validator.validate({}), {
+    ok: false,
+    failures: [
+      { id: "policy-enforcing", code: "policy-not-enforcing" },
+      { id: "mandatory-requires-approval", code: "mandatory-not-requires-approval" },
+    ],
+  }, "no input at all refuses both gates, never passes");
+  assert.deepEqual(validator.validate({ mandatoryStatus: "requires_approval" }).failures,
+    [{ id: "policy-enforcing", code: "policy-not-enforcing" }]);
+  assert.deepEqual(validator.validate({ enforcingPolicy: true }).failures,
+    [{ id: "mandatory-requires-approval", code: "mandatory-not-requires-approval" }]);
+  assert.deepEqual(validator.validate({ enforcingPolicy: true, mandatoryStatus: "deny" }).failures,
+    [{ id: "mandatory-requires-approval", code: "mandatory-not-requires-approval" }],
+    "a deny call is not an approval call");
+  const undef = validator.validate(undefined);
+  assert.equal(undef.ok, false);
+  assert.deepEqual(undef.failures.map(f => f.code), ["check_threw", "check_threw"]);
 });
