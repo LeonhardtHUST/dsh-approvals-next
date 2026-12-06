@@ -17,7 +17,6 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { clientLifecycle } from "./helpers/client-lifecycle.js";
 
-const PANEL_ID = "decision-engine-approvals";
 const CJK = /[一-鿿　-〿＀-￯]/;
 let loadSeq = 0;
 
@@ -132,7 +131,7 @@ async function flush() {
  * 加载客户端 bundle，并保留插件生命周期（不像 applyClientForRender 那样立刻
  * dispose：dispose 会把 hostOpenSession 清空，正是「打开会话」用例要测的东西）。
  */
-async function loadClient({ lang = "zh", status = {}, pending = [], enabled = true, postFails = false, postHangs = false } = {}) {
+async function loadClient({ lang = "zh", status = {}, pending = [], enabled = true, postFails = false, postHangs = false, tabsAvailable = true } = {}) {
   const source = readFileSync(new URL("../lib/client.js", import.meta.url), "utf8");
   loadSeq += 1;
   const dataUrl = `data:text/javascript;base64,${Buffer.from(`${source}\n// approvals-panel-${loadSeq}\n`, "utf8").toString("base64")}`;
@@ -144,6 +143,9 @@ async function loadClient({ lang = "zh", status = {}, pending = [], enabled = tr
   const deadlines = new Map();
   let timerSeq = 0;
   const server = { pending: pending.map((item) => ({ ...item })), enabled, postFails, postHangs, failGet: false };
+  // 右侧栏标签页类型注册表：动态插件通过 ctx.get("sidebarRightTabs") 拿到它。
+  const tabs = { definition: null, disposed: false, available: tabsAvailable,
+    register(definition) { tabs.definition = definition; return () => { tabs.disposed = true; }; } };
 
   const originalFetch = globalThis.fetch;
   globalThis.fetch = async (url, init) => {
@@ -205,6 +207,7 @@ async function loadClient({ lang = "zh", status = {}, pending = [], enabled = tr
           },
           get(name) {
             if (name === "uiWorkspace") return { openSession: (id) => { opened.push(id); } };
+            if (name === "sidebarRightTabs") return tabs.available ? tabs : undefined;
             return undefined;
           },
           on() {},
@@ -225,7 +228,7 @@ async function loadClient({ lang = "zh", status = {}, pending = [], enabled = tr
   }
   const restoreFetch = () => { globalThis.fetch = originalFetch; };
   return {
-    registrations, opened, requests, server, pollers, deadlines,
+    registrations, opened, requests, server, pollers, deadlines, tabs,
     runtime: globalThis.__clientRuntime,
     poll: () => { for (const { fn } of pollers.values()) void fn(); },
     fireDeadlines: () => { for (const { fn } of deadlines.values()) void fn(); },
@@ -237,9 +240,10 @@ async function loadClient({ lang = "zh", status = {}, pending = [], enabled = tr
 }
 
 function registrationsOf(client) {
-  const main = client.registrations.find((item) => item.meta?.name === "main" && item.meta?.key === PANEL_ID);
-  const sidebar = client.registrations.find((item) => item.meta?.name === "sidebar.panellist" && item.meta?.id === PANEL_ID);
-  return { main, sidebar };
+  const def = client.tabs.definition;
+  const body = client.registrations.find((item) => item.meta?.name === "sidebar.right.pane.tab" && item.meta?.key === def?.id);
+  const title = client.registrations.find((item) => item.meta?.name === "sidebar.right.pane.tab.title" && item.meta?.key === def?.id);
+  return { def, body, title };
 }
 
 /** 渲染一个组件，跑完首次 effect，并把异步取数落地。 */
@@ -280,67 +284,106 @@ const childTicket = (over = {}) => ticket({
   ...over,
 });
 
-test("侧边栏入口与主面板用同一个 id 注册", async () => {
+test("审批以右侧栏标签页类型注册，正文/标题槽位共用类型 id", async () => {
   const client = await loadClient();
-  const { main, sidebar } = registrationsOf(client);
-  assert.ok(main, "必须注册 main 面板");
-  assert.ok(sidebar, "必须注册 sidebar.panellist 入口");
-  assert.equal(main.meta.key, sidebar.meta.id);
-  assert.equal(sidebar.meta.locale, "decisionEngine");
-  assert.equal(sidebar.meta.order, 5);
-  assert.equal(typeof sidebar.meta.label, "function");
-  assert.equal(sidebar.meta.label(), "审批");
+  const { def, body, title } = registrationsOf(client);
+  assert.ok(def, "必须注册右侧栏标签页类型");
+  assert.equal(def.kind, "decisionEngineApprovals");
+  assert.equal(def.priority, "extension");
+  assert.equal(typeof def.title, "function");
+  assert.equal(def.title(), "审批");
+  assert.equal(def.guide?.length, 1, "「开始」页必须有一张审批卡片");
+  assert.equal(def.guide[0].title(), "审批");
+  assert.match(def.guide[0].description(), /待审批/);
+  assert.equal(typeof def.guide[0].icon, "function");
+  assert.ok(body, "必须注册右侧栏标签页正文");
+  assert.ok(title, "必须注册右侧栏标签页标题");
+  assert.equal(body.meta.locale, "decisionEngine");
+  assert.equal(title.meta.locale, "decisionEngine");
+  // 放置位置必须是右侧栏：左侧入口与中央 main 面板都不应再注册。
+  assert.equal(client.registrations.some((item) => item.meta?.name === "sidebar.panellist" && item.meta?.id === def.id), false);
+  assert.equal(client.registrations.some((item) => item.meta?.name === "main" && item.meta?.key === def.id), false);
   client.unmount();
+  assert.equal(client.tabs.disposed, true, "插件卸载时标签页类型也要撤销");
 });
 
-test("英文界面下入口标签也是英文", async () => {
+test("英文界面下标签页标题与「开始」页卡片也是英文", async () => {
   const client = await loadClient({ lang: "en" });
-  const { sidebar } = registrationsOf(client);
-  assert.equal(sidebar.meta.label(), "Approvals");
+  const { def } = registrationsOf(client);
+  assert.equal(def.title(), "Approvals");
+  assert.equal(def.guide[0].title(), "Approvals");
+  assert.match(def.guide[0].description(), /pending approvals/i);
   client.unmount();
 });
 
-test("角标显示跨会话待审批数量，0 条时不画", async () => {
+test("右侧栏注册表晚到时重试注册，不阻塞插件 apply", async () => {
+  const client = await loadClient({ tabsAvailable: false });
+  assert.equal(client.tabs.definition, null, "服务尚未出现时不应注册");
+  client.tabs.available = true;
+  client.fireDeadlines(); // 触发 1 秒重试
+  assert.ok(client.tabs.definition, "注册表出现后应完成注册");
+  assert.equal(client.tabs.definition.kind, "decisionEngineApprovals");
+  client.unmount();
+});
+
+test("「开始」页图标显示跨会话待审批数量，0 条时不画", async () => {
   const client = await loadClient({ pending: [ticket(), childTicket()] });
-  const { sidebar } = registrationsOf(client);
+  const { def } = registrationsOf(client);
   const runtime = client.runtime;
-  let rendered = runtime.render(sidebar.component, { size: 18, active: false });
+  let rendered = runtime.render(def.guide[0].icon, { size: 16 });
   for (const effect of rendered.effects) effect();
   await flush();
-  rendered = runtime.render(sidebar.component, { size: 18, active: false });
+  rendered = runtime.render(def.guide[0].icon, { size: 16 });
   assert.match(textOf(rendered.tree).join(""), /2/);
   client.unmount();
 
   const empty = await loadClient({ pending: [] });
-  const emptySidebar = registrationsOf(empty).sidebar;
+  const emptyIcon = registrationsOf(empty).def.guide[0].icon;
   const emptyRuntime = empty.runtime;
-  let emptyRender = emptyRuntime.render(emptySidebar.component, { size: 18, active: false });
+  let emptyRender = emptyRuntime.render(emptyIcon, { size: 16 });
   for (const effect of emptyRender.effects) effect();
   await flush();
-  emptyRender = emptyRuntime.render(emptySidebar.component, { size: 18, active: false });
+  emptyRender = emptyRuntime.render(emptyIcon, { size: 16 });
   assert.doesNotMatch(textOf(emptyRender.tree).join(""), /\d/, "0 条时不应该出现数字角标");
   empty.unmount();
 });
 
-test("面板列出跨会话待审批项，并标明来源会话与子智能体", async () => {
+test("右侧栏标签标题显示当前待审数量", async () => {
   const client = await loadClient({ pending: [ticket(), childTicket()] });
-  const { main } = registrationsOf(client);
-  const tree = await mount(client, main.component, { useSessions });
+  const { title } = registrationsOf(client);
+  const tree = await mount(client, title.component, { sessionId: "session-a" });
+  const text = textOf(tree).join("");
+  assert.match(text, /审批/);
+  assert.match(text, /2/);
+  client.unmount();
+
+  const empty = await loadClient({ pending: [] });
+  const emptyTitle = registrationsOf(empty).title;
+  const emptyText = textOf(await mount(empty, emptyTitle.component, { sessionId: "session-a" })).join("");
+  assert.match(emptyText, /审批/);
+  assert.doesNotMatch(emptyText, /\d/);
+  empty.unmount();
+});
+
+test("右侧栏面板列出跨会话待审批项，并标明来源会话与子智能体", async () => {
+  const client = await loadClient({ pending: [ticket(), childTicket()] });
+  const { body } = registrationsOf(client);
+  const tree = await mount(client, body.component, { sessionId: "session-a", useSessions });
   const text = textOf(tree).join("\n");
   assert.match(text, /rm -rf build/);
   assert.match(text, /write release notes/);
   assert.match(text, /整理发布清单/, "own ticket 应显示来源会话标题");
   assert.match(text, /worker\/nested/, "子智能体票据应显示发起者");
   assert.match(text, /来源会话：整理发布清单/, "子智能体票据应显示根会话标题");
-  assert.match(text, /审批/);
+  assert.match(text, /跨会话汇总/, "应说明决定只作用于来源会话");
   client.unmount();
 });
 
 test("批准只提交一次、带上票据 id 与动作，并从列表里移除", async () => {
   const client = await loadClient({ pending: [ticket()] });
-  const { main } = registrationsOf(client);
+  const { body } = registrationsOf(client);
   const runtime = client.runtime;
-  let tree = await mount(client, main.component, { useSessions });
+  let tree = await mount(client, body.component, { sessionId: "session-a", useSessions });
   const approve = buttonsOf(tree).find((button) => buttonText(button) === "批准本次调用");
   assert.ok(approve, "应渲染批准按钮");
   approve.props.onClick();
@@ -348,37 +391,36 @@ test("批准只提交一次、带上票据 id 与动作，并从列表里移除"
   const posts = client.requests.filter((request) => request.method === "POST");
   assert.equal(posts.length, 1);
   assert.deepEqual(JSON.parse(posts[0].body), { id: "ticket-1", action: "approve" });
-  tree = runtime.render(main.component, { useSessions }).tree;
+  tree = runtime.render(body.component, { sessionId: "session-a", useSessions }).tree;
   assert.doesNotMatch(textOf(tree).join("\n"), /rm -rf build/, "已处理的票据不应留在列表里");
   client.unmount();
 });
 
 test("拒绝与总是允许走各自的 action；子智能体票据没有总是允许", async () => {
   const client = await loadClient({ pending: [ticket(), childTicket()] });
-  const { main } = registrationsOf(client);
+  const { body } = registrationsOf(client);
   const runtime = client.runtime;
-  let tree = await mount(client, main.component, { useSessions });
+  let tree = await mount(client, body.component, { sessionId: "session-a", useSessions });
   const labels = buttonsOf(tree).map(buttonText);
   assert.ok(labels.includes("拒绝本次调用"));
-  assert.ok(labels.includes("来源会话总是允许"));
-  // 子票只有一组动作（批准 / 拒绝），没有 always。
-  assert.equal(labels.filter((label) => label === "来源会话总是允许").length, 1);
+  assert.ok(labels.includes("总是允许"));
+  assert.equal(labels.filter((label) => label === "总是允许").length, 1, "子票没有 always");
   const reject = buttonsOf(tree).find((button) => buttonText(button) === "拒绝本次调用");
   reject.props.onClick();
   await flush();
   const posts = client.requests.filter((request) => request.method === "POST");
   assert.deepEqual(JSON.parse(posts[0].body), { id: "ticket-1", action: "reject" });
-  tree = runtime.render(main.component, { useSessions }).tree;
+  tree = runtime.render(body.component, { sessionId: "session-a", useSessions }).tree;
   const remaining = buttonsOf(tree).map(buttonText);
-  assert.equal(remaining.filter((label) => label === "来源会话总是允许").length, 0, "剩下的子票不允许 always");
+  assert.equal(remaining.filter((label) => label === "总是允许").length, 0, "剩下的子票不允许 always");
   assert.equal(remaining.filter((label) => label === "批准本次调用").length, 1);
   client.unmount();
 });
 
 test("打开会话跳到来源会话：子票跳根会话，本会话票据跳自己", async () => {
   const client = await loadClient({ pending: [ticket(), childTicket()] });
-  const { main } = registrationsOf(client);
-  const tree = await mount(client, main.component, { useSessions });
+  const { body } = registrationsOf(client);
+  const tree = await mount(client, body.component, { sessionId: "session-a", useSessions });
   const openers = buttonsOf(tree).filter((button) => buttonText(button) === "打开会话");
   assert.equal(openers.length, 2);
   openers[0].props.onClick();
@@ -389,14 +431,14 @@ test("打开会话跳到来源会话：子票跳根会话，本会话票据跳�
 
 test("空态、队列关闭与读取失败都有可读文案", async () => {
   const empty = await loadClient({ pending: [] });
-  const emptyMain = registrationsOf(empty).main;
-  const emptyText = textOf(await mount(empty, emptyMain.component, { useSessions })).join("\n");
+  const emptyBody = registrationsOf(empty).body;
+  const emptyText = textOf(await mount(empty, emptyBody.component, { sessionId: "session-a", useSessions })).join("\n");
   assert.match(emptyText, /没有待审批的调用/);
   empty.unmount();
 
   const disabled = await loadClient({ pending: [ticket()], enabled: false });
-  const disabledMain = registrationsOf(disabled).main;
-  const disabledText = textOf(await mount(disabled, disabledMain.component, { useSessions })).join("\n");
+  const disabledBody = registrationsOf(disabled).body;
+  const disabledText = textOf(await mount(disabled, disabledBody.component, { sessionId: "session-a", useSessions })).join("\n");
   assert.match(disabledText, /审批队列未启用/);
   assert.doesNotMatch(disabledText, /rm -rf build/, "队列关闭时不应显示任何票据");
   disabled.unmount();
@@ -404,15 +446,15 @@ test("空态、队列关闭与读取失败都有可读文案", async () => {
 
 test("刷新按钮重新读取列表，轮询也会取数", async () => {
   const client = await loadClient({ pending: [ticket()] });
-  const { main } = registrationsOf(client);
+  const { body } = registrationsOf(client);
   const runtime = client.runtime;
-  let tree = await mount(client, main.component, { useSessions });
+  let tree = await mount(client, body.component, { sessionId: "session-a", useSessions });
   const reads = () => client.requests.filter((request) => request.method === "GET" && request.url.includes("/approvals")).length;
   const before = reads();
   client.poll();
   await flush();
   assert.ok(reads() > before, "轮询应重新请求 /approvals");
-  tree = runtime.render(main.component, { useSessions }).tree;
+  tree = runtime.render(body.component, { sessionId: "session-a", useSessions }).tree;
   const refresh = buttonsOf(tree).find((button) => buttonText(button) === "刷新");
   assert.ok(refresh);
   refresh.props.onClick();
@@ -423,8 +465,8 @@ test("刷新按钮重新读取列表，轮询也会取数", async () => {
 
 test("组件卸载后停止轮询，不留下空转的定时器", async () => {
   const client = await loadClient({ pending: [ticket()] });
-  const { main } = registrationsOf(client);
-  await mount(client, main.component, { useSessions });
+  const { body } = registrationsOf(client);
+  await mount(client, body.component, { sessionId: "session-a", useSessions });
   assert.ok(client.pollers.size > 0, "挂载后应启动轮询");
   client.runtime.unmountComponents();
   assert.equal(client.pollers.size, 0, "最后一个订阅者离开后应清掉轮询定时器");
@@ -433,10 +475,9 @@ test("组件卸载后停止轮询，不留下空转的定时器", async () => {
 
 test("读取失败显示重试提示", async () => {
   const client = await loadClient({ pending: [] });
-  const { main } = registrationsOf(client);
-  // 让下一次 GET 失败：直接替换 fetch 桩。
+  const { body } = registrationsOf(client);
   globalThis.fetch = async () => ({ ok: false, status: 500, text: async () => JSON.stringify({ error: "fixture" }) });
-  const tree = await mount(client, main.component, { useSessions });
+  const tree = await mount(client, body.component, { sessionId: "session-a", useSessions });
   const text = textOf(tree).join("\n");
   assert.match(text, /暂时无法读取待审批的调用/);
   client.unmount();
@@ -455,8 +496,8 @@ test("英文界面不残留中文（列表态与空态）", async () => {
     },
   });
   const client = await loadClient({ lang: "en", pending: [englishTicket, englishChild] });
-  const { main } = registrationsOf(client);
-  const tree = await mount(client, main.component, { useSessions: englishSessions });
+  const { body } = registrationsOf(client);
+  const tree = await mount(client, body.component, { sessionId: "session-a", useSessions: englishSessions });
   const text = textOf(tree).join("\n");
   assert.doesNotMatch(text, CJK, `英文界面出现中文：${text.slice(0, 400)}`);
   assert.match(text, /Pending approvals/);
@@ -465,38 +506,38 @@ test("英文界面不残留中文（列表态与空态）", async () => {
   client.unmount();
 
   const empty = await loadClient({ lang: "en", pending: [] });
-  const emptyMain = registrationsOf(empty).main;
-  const emptyText = textOf(await mount(empty, emptyMain.component, { useSessions: englishSessions })).join("\n");
+  const emptyBody = registrationsOf(empty).body;
+  const emptyText = textOf(await mount(empty, emptyBody.component, { sessionId: "session-a", useSessions: englishSessions })).join("\n");
   assert.doesNotMatch(emptyText, CJK, `英文空态出现中文：${emptyText}`);
   empty.unmount();
 });
 
 test("连续点击批准只发出一次 POST", async () => {
   const client = await loadClient({ pending: [ticket()] });
-  const { main } = registrationsOf(client);
+  const { body } = registrationsOf(client);
   const runtime = client.runtime;
-  const tree = await mount(client, main.component, { useSessions });
+  const tree = await mount(client, body.component, { sessionId: "session-a", useSessions });
   const approve = buttonsOf(tree).find((button) => buttonText(button) === "批准本次调用");
   approve.props.onClick();
   approve.props.onClick();
   await flush();
   assert.equal(client.requests.filter((request) => request.method === "POST").length, 1);
-  const after = runtime.render(main.component, { useSessions }).tree;
+  const after = runtime.render(body.component, { sessionId: "session-a", useSessions }).tree;
   assert.doesNotMatch(textOf(after).join("\n"), /rm -rf build/);
   client.unmount();
 });
 
 test("动作失败保留票据并提示未确认；回读成功后再清除提示", async () => {
   const client = await loadClient({ pending: [ticket()], postFails: true });
-  const { main } = registrationsOf(client);
+  const { body } = registrationsOf(client);
   const runtime = client.runtime;
-  let tree = await mount(client, main.component, { useSessions });
+  let tree = await mount(client, body.component, { sessionId: "session-a", useSessions });
   // 让动作后的自动回读也失败：否则一次成功的回读会立刻清掉提示。
   client.server.failGet = true;
   const approve = buttonsOf(tree).find((button) => buttonText(button) === "批准本次调用");
   approve.props.onClick();
   await flush();
-  tree = runtime.render(main.component, { useSessions }).tree;
+  tree = runtime.render(body.component, { sessionId: "session-a", useSessions }).tree;
   let text = textOf(tree).join("\n");
   assert.match(text, /未能确认审批结果/, "未确认的动作必须提示用户");
   assert.match(text, /rm -rf build/, "未确认时不能把票据从前端列表移除");
@@ -508,7 +549,7 @@ test("动作失败保留票据并提示未确认；回读成功后再清除提�
   const refresh = buttonsOf(tree).find((button) => buttonText(button) === "刷新");
   refresh.props.onClick();
   await flush();
-  tree = runtime.render(main.component, { useSessions }).tree;
+  tree = runtime.render(body.component, { sessionId: "session-a", useSessions }).tree;
   text = textOf(tree).join("\n");
   assert.doesNotMatch(text, /未能确认审批结果/, "成功回读后旧提示不应继续留着");
   client.unmount();
@@ -516,20 +557,20 @@ test("动作失败保留票据并提示未确认；回读成功后再清除提�
 
 test("POST 超时后释放提交态并提示未确认，不会永久禁用按钮", async () => {
   const client = await loadClient({ pending: [ticket()], postHangs: true });
-  const { main } = registrationsOf(client);
+  const { body } = registrationsOf(client);
   const runtime = client.runtime;
-  let tree = await mount(client, main.component, { useSessions });
+  let tree = await mount(client, body.component, { sessionId: "session-a", useSessions });
   // 动作后的自动回读也让它失败，提示才留得住（成功回读会清除提示）。
   client.server.failGet = true;
   const approve = buttonsOf(tree).find((button) => buttonText(button) === "批准本次调用");
   approve.props.onClick();
   await flush();
-  tree = runtime.render(main.component, { useSessions }).tree;
+  tree = runtime.render(body.component, { sessionId: "session-a", useSessions }).tree;
   assert.match(textOf(tree).join("\n"), /正在提交审批…/, "提交中应显示进度");
 
   client.fireDeadlines(); // 触发 10 秒 POST 超时，abort 在途请求
   await flush();
-  tree = runtime.render(main.component, { useSessions }).tree;
+  tree = runtime.render(body.component, { sessionId: "session-a", useSessions }).tree;
   const text = textOf(tree).join("\n");
   assert.doesNotMatch(text, /正在提交审批…/, "超时后必须释放提交态");
   assert.match(text, /未能确认审批结果/, "超时按「未确认」处理，不宣称成功");
