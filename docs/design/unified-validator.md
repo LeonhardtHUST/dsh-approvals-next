@@ -18,6 +18,12 @@
 
 **为什么非法 check 要让整体失败而不是跳过它**：跳过等于把「配置写错」变成「少查一项」，而这正是统一门禁最需要防的退化。
 
+## 允许列表出口的校验器
+
+谓词已从 listener 收进模块：`createAllowlistGrantValidator()` 暴露两个稳定 id —— `not-child-caller`、`shell-cwd-stable`（`ALLOWLIST_GRANT_CHECK_IDS`）。
+
+两者都要求**显式布尔**：只有 `child === false` 才算通过、只有 `cwdStable === true` 才算通过；传 `undefined`/其他值一律拒绝。这样「忘了传」不会变成「放行」。
+
 ## 主链接入（一处）
 
 `lib/guard/listener.js` 的会话规则命中分支里，原本内联了两个谓词：

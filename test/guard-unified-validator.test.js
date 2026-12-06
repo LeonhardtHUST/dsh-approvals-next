@@ -184,3 +184,19 @@ test("the configuration-error result is frozen and identical across calls", () =
   assert.equal(Object.isFrozen(first), true);
   assert.equal(Object.isFrozen(first.failures), true);
 });
+
+test("the allowlist grant validator refuses a child caller and a moved shell cwd", async () => {
+  const { createAllowlistGrantValidator, ALLOWLIST_GRANT_CHECK_IDS } = await import('../lib/guard/unified-validator.js');
+  const validator = createAllowlistGrantValidator();
+  assert.deepEqual([...ALLOWLIST_GRANT_CHECK_IDS], ['not-child-caller', 'shell-cwd-stable']);
+  assert.deepEqual(validator.validate({ child: false, cwdStable: true }), { ok: true, failures: [] });
+  assert.deepEqual(validator.validate({ child: true, cwdStable: true }),
+    { ok: false, failures: [{ id: 'not-child-caller', code: 'child-caller' }] });
+  assert.deepEqual(validator.validate({ child: false, cwdStable: false }),
+    { ok: false, failures: [{ id: 'shell-cwd-stable', code: 'cwd-changed' }] });
+  assert.deepEqual(validator.validate({ child: true, cwdStable: false }).failures.map(f => f.id),
+    ['not-child-caller', 'shell-cwd-stable'], 'both refusals are reported in order');
+  assert.deepEqual(validator.validate({}), { ok: false, failures: [
+    { id: 'not-child-caller', code: 'child-caller' }, { id: 'shell-cwd-stable', code: 'cwd-changed' }] },
+  'missing input is refused, never treated as a pass');
+});
