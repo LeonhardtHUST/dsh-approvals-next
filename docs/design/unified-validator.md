@@ -1,4 +1,4 @@
-# 统一 validator（首接一处出口）
+# 统一 validator（三个出口接入）
 
 依据计划 §22 / X07「所有早退分支经过适用授权/对象复验」。
 
@@ -24,7 +24,7 @@
 
 两者都要求**显式布尔**：只有 `child === false` 才算通过、只有 `cwdStable === true` 才算通过；传 `undefined`/其他值一律拒绝。这样「忘了传」不会变成「放行」。
 
-## 主链接入（一处）
+## 主链接入（允许列表出口）
 
 `lib/guard/listener.js` 的会话规则命中分支里，原本内联了两个谓词：
 
@@ -38,10 +38,63 @@ isChildCaller() || (shellApproval && currentApprovalCwd(exec) !== cwd)  → deny
 - 中止检查仍在最前面（`interruptedAction`），未改动；
 - 失败码（`child-caller` / `cwd-changed`）目前只用于内部审计语义，不影响用户可见文案。
 
+## 另外两个提前放行出口的校验器
+
+同样是「谓词搬进模块、调用点只留一次 `validate`」，两个出口各一个工厂，参数传**原始值**，比较留在模块里。
+
+### `verified-local-operation-defer-to-host` → `createVerifiedLocalValidator()`
+
+原内联谓词：
+
+```
+mandatory.status === "safe" && ["read_local", "internal_message", "internal_state"].includes(effect.kind)
+```
+
+稳定 id（`VERIFIED_LOCAL_CHECK_IDS`，按求值顺序）：
+
+| id | 通过条件 | 失败码（仅审计） |
+| --- | --- | --- |
+| `mandatory-safe` | `mandatoryStatus === "safe"` | `mandatory-not-safe` |
+| `verified-local-kind` | `effectKind ∈ {read_local, internal_message, internal_state}` | `effect-not-verified-local` |
+
+调用点传 `{ mandatoryStatus: mandatory.status, effectKind: effect.kind }`；两字段之一缺失即为 `undefined`，比较不成立 → 拒绝。
+
+### `bounded-local-destructive-defer-to-host` → `createBoundedDestructiveValidator()`
+
+原内联谓词：
+
+```
+enforcingPolicy && pointMode === "enforce" && context.approvalAvailable === false
+  && mandatory.status === "safe"
+  && effect.kind === "destructive" && effect.exemption?.kind === "bounded-local-destructive"
+```
+
+稳定 id（`BOUNDED_DESTRUCTIVE_CHECK_IDS`，按求值顺序）：
+
+| id | 通过条件 | 失败码（仅审计） |
+| --- | --- | --- |
+| `policy-enforcing` | `enforcingPolicy === true` | `policy-not-enforcing` |
+| `point-mode-enforce` | `pointMode === "enforce"` | `point-mode-not-enforce` |
+| `approval-unavailable` | `approvalAvailable === false` | `approval-channel-available` |
+| `mandatory-safe` | `mandatoryStatus === "safe"` | `mandatory-not-safe` |
+| `destructive-effect` | `effectKind === "destructive"` | `effect-not-destructive` |
+| `bounded-local-exemption` | `exemptionKind === "bounded-local-destructive"` | `exemption-not-bounded-local` |
+
+调用点传 `{ enforcingPolicy, pointMode, approvalAvailable, mandatoryStatus, effectKind, exemptionKind }`。两个布尔门都是**显式布尔**：只有 `enforcingPolicy === true`、`approvalAvailable === false` 才算通过，`undefined` / `"unknown"` / 其他值一律拒绝。
+
+### 等价性
+
+两个出口的谓词都是**纯合取**（无副作用、无条件间先后依赖），且原来的 `if` 里只有 `return`，所以：
+
+- 同样的输入仍然放行，或仍然落到后面的分支；
+- `finish()` 的 `kind`/`reason` 文案逐字未改（`bounded-local-destructive-defer-to-host` / `verified-local-operation-defer-to-host`）；
+- validator 会跑完全部 check 而不是短路，但每个 check 只读一个普通字段，无可观察差异；
+- 失败码不上屏，也不改变拒绝理由——这两个出口本来就没有「拒绝」分支。
+
 ## 明确未覆盖
 
-- 其余 14 个出口仍是各自内联判断，尚未接入统一校验；本切片只建立模块与一处范式。
+- 其余 12 个出口仍是各自内联判断，尚未接入统一校验；本切片只覆盖上述三个出口。
 - 未接认证、未接 Provider/Binding 契约、未接 Host 权限；validator **不**替代宿主最终判定。
 - 没有跨分支的失败码聚合视图，也没有为失败码补 UI 文案。
 
-[定向测试](../../test/guard-unified-validator.test.js) 12 条，覆盖通过/失败/顺序/抛错/非法返回/空配置/非法 check/冻结/快照。
+[定向测试](../../test/guard-unified-validator.test.js) 19 条，覆盖通过/失败/顺序/抛错/非法返回/空配置/非法 check/冻结/快照，以及三个出口校验器的 id 列表、单条件失败与缺字段拒绝。

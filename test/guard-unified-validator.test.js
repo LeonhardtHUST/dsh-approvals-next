@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createUnifiedValidator } from "../lib/guard/unified-validator.js";
+import {
+  createBoundedDestructiveValidator,
+  createVerifiedLocalValidator,
+  BOUNDED_DESTRUCTIVE_CHECK_IDS,
+  VERIFIED_LOCAL_CHECK_IDS,
+} from "../lib/guard/unified-validator.js";
 
 test("all checks passing yields ok with no failures", () => {
   const seen = [];
@@ -199,4 +205,97 @@ test("the allowlist grant validator refuses a child caller and a moved shell cwd
   assert.deepEqual(validator.validate({}), { ok: false, failures: [
     { id: 'not-child-caller', code: 'child-caller' }, { id: 'shell-cwd-stable', code: 'cwd-changed' }] },
   'missing input is refused, never treated as a pass');
+});
+
+test("the verified-local validator passes every verified local kind", () => {
+  const validator = createVerifiedLocalValidator();
+  assert.deepEqual([...VERIFIED_LOCAL_CHECK_IDS], ["mandatory-safe", "verified-local-kind"]);
+  for (const effectKind of ["read_local", "internal_message", "internal_state"]) {
+    assert.deepEqual(validator.validate({ mandatoryStatus: "safe", effectKind }), { ok: true, failures: [] }, effectKind);
+  }
+});
+
+test("the verified-local validator refuses one unmet condition", () => {
+  const validator = createVerifiedLocalValidator();
+  assert.deepEqual(validator.validate({ mandatoryStatus: "requires_approval", effectKind: "read_local" }),
+    { ok: false, failures: [{ id: "mandatory-safe", code: "mandatory-not-safe" }] });
+  assert.deepEqual(validator.validate({ mandatoryStatus: "safe", effectKind: "write_workspace" }),
+    { ok: false, failures: [{ id: "verified-local-kind", code: "effect-not-verified-local" }] });
+  assert.deepEqual(validator.validate({ mandatoryStatus: "deny", effectKind: "destructive" }).failures.map(f => f.id),
+    ["mandatory-safe", "verified-local-kind"], "both refusals are reported in order");
+});
+
+test("the verified-local validator refuses missing fields instead of passing", () => {
+  const validator = createVerifiedLocalValidator();
+  assert.deepEqual(validator.validate({}), { ok: false, failures: [
+    { id: "mandatory-safe", code: "mandatory-not-safe" },
+    { id: "verified-local-kind", code: "effect-not-verified-local" }] });
+  assert.deepEqual(validator.validate({ mandatoryStatus: "safe" }).failures,
+    [{ id: "verified-local-kind", code: "effect-not-verified-local" }]);
+  assert.deepEqual(validator.validate({ effectKind: "read_local" }).failures,
+    [{ id: "mandatory-safe", code: "mandatory-not-safe" }]);
+  const undef = validator.validate(undefined);
+  assert.equal(undef.ok, false);
+  assert.deepEqual(undef.failures.map(f => f.code), ["check_threw", "check_threw"]);
+});
+
+test("the bounded-destructive validator passes the full predicate", () => {
+  const validator = createBoundedDestructiveValidator();
+  assert.deepEqual([...BOUNDED_DESTRUCTIVE_CHECK_IDS], [
+    "policy-enforcing", "point-mode-enforce", "approval-unavailable",
+    "mandatory-safe", "destructive-effect", "bounded-local-exemption",
+  ]);
+  assert.deepEqual(validator.validate({
+    enforcingPolicy: true,
+    pointMode: "enforce",
+    approvalAvailable: false,
+    mandatoryStatus: "safe",
+    effectKind: "destructive",
+    exemptionKind: "bounded-local-destructive",
+  }), { ok: true, failures: [] });
+});
+
+test("the bounded-destructive validator refuses each single unmet condition", () => {
+  const validator = createBoundedDestructiveValidator();
+  const passing = {
+    enforcingPolicy: true,
+    pointMode: "enforce",
+    approvalAvailable: false,
+    mandatoryStatus: "safe",
+    effectKind: "destructive",
+    exemptionKind: "bounded-local-destructive",
+  };
+  const cases = [
+    ["policy-enforcing", { enforcingPolicy: false }, "policy-not-enforcing"],
+    ["point-mode-enforce", { pointMode: "observe" }, "point-mode-not-enforce"],
+    ["approval-unavailable", { approvalAvailable: true }, "approval-channel-available"],
+    ["mandatory-safe", { mandatoryStatus: "requires_approval" }, "mandatory-not-safe"],
+    ["destructive-effect", { effectKind: "write_workspace" }, "effect-not-destructive"],
+    ["bounded-local-exemption", { exemptionKind: undefined }, "exemption-not-bounded-local"],
+  ];
+
+  for (const [id, patch, code] of cases) {
+    assert.deepEqual(validator.validate({ ...passing, ...patch }),
+      { ok: false, failures: [{ id, code }] }, id);
+  }
+});
+
+test("the bounded-destructive validator refuses missing or ambiguous booleans", () => {
+  const validator = createBoundedDestructiveValidator();
+  const ids = ["policy-enforcing", "point-mode-enforce", "approval-unavailable",
+    "mandatory-safe", "destructive-effect", "bounded-local-exemption"];
+
+  assert.deepEqual(validator.validate({}).failures.map(f => f.id), ids,
+    "no input at all refuses every predicate, never passes");
+  for (const input of [
+    { enforcingPolicy: undefined, pointMode: "enforce", approvalAvailable: false, mandatoryStatus: "safe", effectKind: "destructive", exemptionKind: "bounded-local-destructive" },
+    { enforcingPolicy: true, pointMode: "enforce", approvalAvailable: "unknown", mandatoryStatus: "safe", effectKind: "destructive", exemptionKind: "bounded-local-destructive" },
+    { enforcingPolicy: true, pointMode: "enforce", approvalAvailable: undefined, mandatoryStatus: "safe", effectKind: "destructive", exemptionKind: "bounded-local-destructive" },
+  ]) {
+    assert.equal(validator.validate(input).ok, false);
+  }
+  assert.deepEqual(validator.validate({
+    enforcingPolicy: true, pointMode: "enforce", approvalAvailable: undefined,
+    mandatoryStatus: "safe", effectKind: "destructive", exemptionKind: "bounded-local-destructive",
+  }).failures.map(f => f.id), ["approval-unavailable"]);
 });
