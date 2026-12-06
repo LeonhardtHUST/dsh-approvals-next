@@ -1,0 +1,186 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { createUnifiedValidator } from "../lib/guard/unified-validator.js";
+
+test("all checks passing yields ok with no failures", () => {
+  const seen = [];
+  const validator = createUnifiedValidator([
+    { id: "shape", run: (input) => (seen.push(["shape", input]), { ok: true }) },
+    { id: "policy", run: () => ({ ok: true }) },
+  ]);
+
+  const result = validator.validate({ tool: "read" });
+
+  assert.deepEqual(seen, [["shape", { tool: "read" }]]);
+  assert.deepEqual(result, { ok: true, failures: [] });
+  assert.equal(result.ok, true);
+  assert.deepEqual(result.failures, []);
+});
+
+test("one failing check surfaces its id and code", () => {
+  const validator = createUnifiedValidator([
+    { id: "shape", run: () => ({ ok: true }) },
+    { id: "policy", run: () => ({ ok: false, code: "denied" }) },
+  ]);
+
+  const result = validator.validate({});
+
+  assert.equal(result.ok, false);
+  assert.deepEqual(result.failures, [{ id: "policy", code: "denied" }]);
+});
+
+test("multiple failures keep check order and later checks still run", () => {
+  const calls = [];
+  const validator = createUnifiedValidator([
+    { id: "first", run: () => (calls.push("first"), { ok: false, code: "one" }) },
+    { id: "middle", run: () => (calls.push("middle"), { ok: true }) },
+    { id: "last", run: () => (calls.push("last"), { ok: false, code: "three" }) },
+  ]);
+
+  const result = validator.validate({});
+
+  assert.deepEqual(calls, ["first", "middle", "last"]);
+  assert.equal(result.ok, false);
+  assert.deepEqual(result.failures, [
+    { id: "first", code: "one" },
+    { id: "last", code: "three" },
+  ]);
+});
+
+test("a throwing check is reported as check_threw without aborting the run", () => {
+  const calls = [];
+  const validator = createUnifiedValidator([
+    { id: "boom", run: () => { calls.push("boom"); throw new Error("exploded"); } },
+    { id: "after", run: () => (calls.push("after"), { ok: true }) },
+    { id: "also", run: () => (calls.push("also"), { ok: false, code: "bad" }) },
+  ]);
+
+  const result = validator.validate({});
+
+  assert.deepEqual(calls, ["boom", "after", "also"]);
+  assert.equal(result.ok, false);
+  assert.deepEqual(result.failures, [
+    { id: "boom", code: "check_threw" },
+    { id: "also", code: "bad" },
+  ]);
+});
+
+test("non-object results and non-boolean ok are invalid_result", () => {
+  const cases = [
+    ["undefined", () => undefined],
+    ["null", () => null],
+    ["string", () => "ok"],
+    ["number", () => 1],
+    ["missing-ok", () => ({ code: "denied" })],
+    ["string-ok", () => ({ ok: "true" })],
+    ["null-ok", () => ({ ok: null })],
+  ];
+
+  for (const [id, run] of cases) {
+    const validator = createUnifiedValidator([{ id, run }]);
+    const result = validator.validate({});
+    assert.equal(result.ok, false, id);
+    assert.deepEqual(result.failures, [{ id, code: "invalid_result" }], id);
+  }
+});
+
+test("empty, unknown or non-array checks always fail closed with no_checks", () => {
+  for (const checks of [[], undefined, null, {}, "checks", 0]) {
+    const validator = createUnifiedValidator(checks);
+    const first = validator.validate({ tool: "read" });
+    const second = validator.validate(undefined);
+    assert.equal(first.ok, false);
+    assert.equal(second.ok, false);
+    assert.deepEqual(first.failures, [{ id: "no_checks", code: "no_checks" }]);
+    assert.deepEqual(second.failures, [{ id: "no_checks", code: "no_checks" }]);
+  }
+});
+
+test("result, failures array and failure entries are frozen", () => {
+  const passing = createUnifiedValidator([{ id: "a", run: () => ({ ok: true }) }]).validate({});
+  assert.ok(Object.isFrozen(passing));
+  assert.ok(Object.isFrozen(passing.failures));
+
+  const failing = createUnifiedValidator([
+    { id: "a", run: () => ({ ok: false, code: "bad" }) },
+    { id: "b", run: () => { throw new Error("threw"); } },
+  ]).validate({});
+  const failures = failing.failures;
+  assert.ok(Object.isFrozen(failing));
+  assert.ok(Object.isFrozen(failures));
+  assert.ok(Object.isFrozen(failures[0]));
+  assert.ok(Object.isFrozen(failures[1]));
+  assert.throws(() => failures.push("x"), TypeError);
+
+  const noChecks = createUnifiedValidator([]).validate({});
+  assert.ok(Object.isFrozen(noChecks));
+  assert.ok(Object.isFrozen(noChecks.failures));
+  assert.ok(Object.isFrozen(noChecks.failures[0]));
+});
+
+test("non-object input is passed through untouched and reported by checks", () => {
+  const seen = [];
+  const validator = createUnifiedValidator([
+    {
+      id: "shape",
+      run(input) {
+        seen.push(input);
+        const shaped = input !== null && typeof input === "object" && !Array.isArray(input);
+        return shaped ? { ok: true } : { ok: false, code: "invalid_input" };
+      },
+    },
+  ]);
+
+  for (const input of [null, undefined, "text", 42, [1, 2]]) {
+    const result = validator.validate(input);
+    assert.equal(result.ok, false);
+    assert.deepEqual(result.failures, [{ id: "shape", code: "invalid_input" }]);
+  }
+
+  assert.deepEqual(seen, [null, undefined, "text", 42, [1, 2]]);
+});
+
+test("a failing check without a usable code falls back to failed", () => {
+  const validator = createUnifiedValidator([
+    { id: "silent", run: () => ({ ok: false }) },
+    { id: "blank", run: () => ({ ok: false, code: "  " }) },
+  ]);
+
+  const result = validator.validate({});
+
+  assert.deepEqual(result.failures, [
+    { id: "silent", code: "failed" },
+    { id: "blank", code: "failed" },
+  ]);
+  assert.ok(Object.isFrozen(result.failures[0]));
+});
+
+test("check list is snapshotted; later mutation does not change behavior", () => {
+  const runs = [];
+  const checks = [{ id: "a", run: () => (runs.push("a"), { ok: true }) }];
+  const validator = createUnifiedValidator(checks);
+  checks.push({ id: "b", run: () => (runs.push("b"), { ok: false, code: "mutated" }) });
+
+  const result = validator.validate({});
+
+  assert.deepEqual(runs, ["a"]);
+  assert.equal(result.ok, true);
+  assert.deepEqual(result.failures, []);
+});
+
+test("a malformed check fails the whole validator closed instead of being skipped", () => {
+  const good = { id: "good", run: () => ({ ok: true }) };
+  for (const bad of [{ id: "", run: () => ({ ok: true }) }, { id: "x" }, { run: () => ({ ok: true }) }, null, { id: "x", run: 1 }]) {
+    const validator = createUnifiedValidator([good, bad]);
+    assert.deepEqual(validator.validate({}), { ok: false, failures: [{ id: "no_checks", code: "no_checks" }] });
+  }
+});
+
+test("the configuration-error result is frozen and identical across calls", () => {
+  const validator = createUnifiedValidator([]);
+  const first = validator.validate({});
+  const second = validator.validate({});
+  assert.equal(first, second);
+  assert.equal(Object.isFrozen(first), true);
+  assert.equal(Object.isFrozen(first.failures), true);
+});

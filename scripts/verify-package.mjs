@@ -59,6 +59,7 @@ export function verifyPackageFiles(files, manifest) {
     "lib/guard/evidence-v2/execution-facts.js",
     "lib/guard/capability-matrix-v1.js", "lib/guard/canonical-args-v2.js", "lib/guard/exit-paths.js",
     "lib/guard/exit-path-trace.js",
+    "lib/guard/unified-validator.js",
     "lib/guard/effect-evidence-v2.js",
   ];
   for (const name of required) assert.ok(files.has(name), `Missing packed file: ${name}`);
