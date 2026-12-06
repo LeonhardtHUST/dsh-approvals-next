@@ -324,3 +324,18 @@ test("an expired live ticket answers 410 instead of the settled-404 body", async
   assert.equal(unknown.status, 404);
   assert.deepEqual(await unknown.json(), { error: "unknown request or action" });
 });
+
+test("an expired ticket from another session is not disclosed to a foreign viewer", async () => {
+  // 会话隔离：410「来晚了」本身也是信息——不能让人借它反推出别会话的票存在且已过期。
+  let mono = 1000;
+  const queue = createConsentQueue({ ttlMs: 25, monotonicNow: () => mono });
+  const ticket = queue.open({ sessionId: "session-owner", tool: fixtureTool, signature: "synthetic" }, { timeoutMs: 100 });
+  mono += 1000;
+  const fetch = panel(queue, {});
+  const foreign = await fetch("session-stranger", { id: ticket.id, action: "approve" });
+  assert.equal(foreign.status, 404, "a foreign viewer must not learn that this ticket expired");
+  assert.deepEqual(await foreign.json(), { error: "unknown request or action" });
+  const owner = await fetch("session-owner", { id: ticket.id, action: "approve" });
+  assert.equal(owner.status, 410, "the owning session still learns that it was too late");
+  assert.deepEqual(await owner.json(), { error: "ticket expired" });
+});
