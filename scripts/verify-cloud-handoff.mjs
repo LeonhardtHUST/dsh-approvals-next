@@ -85,7 +85,9 @@ const report = { repoKey: flags['repo-key'], head, changeSetId: manifest.changeS
 if (flags.json) {
   process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
 } else {
-  process.stdout.write(`Cloud→local handoff for ${report.repoKey} at ${head.slice(0, 7)} (plan ${report.planId ?? 'unknown'})\n`);
+  // 打印被检仓库路径：脚本查的是**当前目录**的 git，在错误的仓里跑会得出
+  // 「missing」这类假结论，头一行必须能让人一眼看出查的是哪个仓。
+  process.stdout.write(`Cloud→local handoff for ${report.repoKey} at ${head.slice(0, 7)} in ${process.cwd()} (plan ${report.planId ?? 'unknown'})\n`);
   for (const row of rows) {
     const mark = row.state === 'identical' ? '=' : row.state === 'diverged' ? '~' : '!';
     process.stdout.write(`  ${mark} ${row.cloudSha.slice(0, 7)} ${row.state.padEnd(18)} ${row.localSha ? row.localSha.slice(0, 7) : '-------'} ${row.subject}\n`);
